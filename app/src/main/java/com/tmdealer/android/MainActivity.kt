@@ -93,6 +93,8 @@ private val translations = mapOf(
     "Resend verification code" to listOf("Resend verification code", "Отправить код повторно", "Kody täzeden iber"),
     "Welcome to TMDealer" to listOf("Welcome to TMDealer", "Добро пожаловать в TMDealer", "TMDealer-e hoş geldiňiz"),
     "Customer account" to listOf("Customer account", "Аккаунт пользователя", "Ulanyjy hasaby"),
+    "User role" to listOf("User", "Пользователь", "Ulanyjy"),
+    "Retail Seller role" to listOf("Retail Seller", "Розничный продавец", "Bölek satujy"),
     "Scan QR Code" to listOf("Scan QR Code", "Сканировать QR-код", "QR kody skanirle"),
     "Verify a product" to listOf("Verify a product", "Проверить товар", "Önümi barla"),
     "Scan History" to listOf("Scan History", "История сканирований", "Skan taryhy"),
@@ -782,7 +784,15 @@ private fun UserDashboard(
             }
         }
         Text(tr(language, "Welcome to TMDealer"), color = Navy, fontSize = 27.sp, lineHeight = 31.sp, fontWeight = FontWeight.ExtraBold)
-        Text(user?.fullName ?: user?.username ?: "TMDealer", color = Muted, fontSize = 16.sp)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(user?.fullName ?: user?.username ?: "TMDealer", color = Muted, fontSize = 16.sp)
+            val displayRole = if (profiles.any { it.profileType.equals("retail_seller", ignoreCase = true) && it.status.equals("approved", ignoreCase = true) }) {
+                tr(language, "Retail Seller role")
+            } else {
+                tr(language, "User role")
+            }
+            Text("· $displayRole", color = Blue, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        }
         Surface(color = Color.White, shape = RoundedCornerShape(20.dp), shadowElevation = 1.dp) {
             Row(Modifier.fillMaxWidth().padding(17.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Default.Person, null, tint = Blue, modifier = Modifier.size(34.dp))
