@@ -5,6 +5,8 @@
     <application
         android:allowBackup="false"
         android:label="TMDealer"
+        android:icon="@drawable/tmdealer_logo"
+        android:roundIcon="@drawable/tmdealer_logo"
         android:supportsRtl="true"
         android:theme="@android:style/Theme.Material.Light.NoActionBar"
         android:usesCleartextTraffic="false">
