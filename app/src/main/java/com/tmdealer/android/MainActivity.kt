@@ -225,9 +225,8 @@ private fun TMDealerApp(store: SecureTokenStore) {
                         }
                     },
                     onBuyerMode = {
-                        runRequest {
-                            try { api.selectProfile(SelectProfileRequest(0L)) } finally { activeProfile = null; page = Page.DASHBOARD }
-                        }
+                        activeProfile = null
+                        page = Page.DASHBOARD
                     }
                 )
                 Page.SCAN -> ScanScreen(
