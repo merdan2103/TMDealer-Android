@@ -67,7 +67,6 @@ private fun TMDealerApp(store: SecureTokenStore) {
     var buyerConsent by remember { mutableStateOf(false) }
     var buyerName by remember { mutableStateOf("") }
     var buyerPhone by remember { mutableStateOf("") }
-    var scanReturnToSeller by remember { mutableStateOf(false) }
 
     fun runRequest(action: suspend () -> Unit) {
         scope.launch {
@@ -76,28 +75,6 @@ private fun TMDealerApp(store: SecureTokenStore) {
             try { action() }
             catch (e: Exception) { message = e.message ?: "Не удалось выполнить запрос" }
             finally { loading = false }
-        }
-    }
-
-    LaunchedEffect(ApiClient.accessToken) {
-        if (ApiClient.accessToken != null && user == null) {
-            try {
-                val meResponse = api.me()
-                val restoredUser = meResponse.body()?.user
-                if (meResponse.isSuccessful && restoredUser != null && restoredUser.role == "user") {
-                    user = restoredUser
-                    val profileResponse = api.profiles()
-                    profiles = profileResponse.body()?.profiles.orEmpty()
-                    activeProfile = profiles.firstOrNull { it.id == profileResponse.body()?.activeProfileId && it.status == "approved" }
-                    page = if (activeProfile?.profileType == "retail_seller") Page.SELLER else Page.DASHBOARD
-                } else {
-                    store.clear()
-                    ApiClient.accessToken = null
-                    page = Page.HOME
-                }
-            } catch (_: Exception) {
-                message = "Не удалось восстановить сессию. Проверьте подключение к интернету."
-            }
         }
     }
 
@@ -201,7 +178,7 @@ private fun TMDealerApp(store: SecureTokenStore) {
                 Page.DASHBOARD -> DashboardScreen(
                     user = user,
                     profiles = profiles,
-                    onScan = { scanReturnToSeller = false; productCode = ""; product = null; page = Page.SCAN },
+                    onScan = { productCode = ""; product = null; page = Page.SCAN },
                     onSeller = { profile ->
                         runRequest {
                             val response = api.selectProfile(SelectProfileRequest(profile.id))
@@ -225,6 +202,7 @@ private fun TMDealerApp(store: SecureTokenStore) {
                     buyerPhone = buyerPhone,
                     onBuyerPhone = { buyerPhone = it },
                     loading = loading,
+                    onCameraScan = { page = Page.SCAN },
                     onScan = {
                         runRequest {
                             val response = api.scan(ScanRequest(productCode.trim()))
@@ -255,6 +233,7 @@ private fun TMDealerApp(store: SecureTokenStore) {
                     onCodeChange = { productCode = it },
                     loading = loading,
                     onBack = { page = Page.DASHBOARD },
+                    onCodeDetected = { productCode = it },
                     onVerify = {
                         runRequest {
                             val response = api.scan(ScanRequest(productCode.trim()))
@@ -429,10 +408,10 @@ private fun ScanScreen(code: String, onCodeChange: (String) -> Unit, loading: Bo
     Column(Modifier.fillMaxSize().padding(22.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = "Назад") }
         Text("Проверка товара", fontSize = 28.sp, fontWeight = FontWeight.Bold, color = Navy)
-        Text("Введите код с QR-этикетки. Сканирование не регистрирует покупку или продажу.", color = Muted)
+        Text("Наведите камеру на QR-код или введите его вручную. Сканирование не регистрирует покупку или продажу.", color = Muted)
+        QrCameraScanner(modifier = Modifier.fillMaxWidth(), onCodeDetected = onCodeDetected)
         OutlinedTextField(code, onCodeChange, label = { Text("Код TMDealer") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
         Button(onClick = onVerify, modifier = Modifier.fillMaxWidth(), enabled = !loading && code.isNotBlank()) { Text(if (loading) "Проверка..." else "Проверить код") }
-        Text("Камера QR будет доступна в следующем этапе подключения сканера.", color = Muted, fontSize = 12.sp)
     }
 }
 
@@ -449,6 +428,7 @@ private fun SellerScreen(
     onBuyerPhone: (String) -> Unit,
     loading: Boolean,
     onScan: () -> Unit,
+    onCameraScan: () -> Unit,
     onSell: () -> Unit,
     onBuyerMode: () -> Unit
 ) {
@@ -460,6 +440,7 @@ private fun SellerScreen(
         Text("Кабинет Retail Seller", fontSize = 27.sp, fontWeight = FontWeight.Bold, color = Navy)
         Text(profile?.companyName.orEmpty(), color = Muted)
         OutlinedTextField(code, onCodeChange, label = { Text("QR-код товара") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+        OutlinedButton(onClick = onCameraScan, modifier = Modifier.fillMaxWidth(), enabled = !loading) { Text("Сканировать камерой") }
         OutlinedButton(onClick = onCameraScan, modifier = Modifier.fillMaxWidth(), enabled = !loading) { Text("Сканировать камерой") }
         OutlinedButton(onClick = onScan, modifier = Modifier.fillMaxWidth(), enabled = !loading && code.isNotBlank()) { Text("Проверить введённый код") }
         HorizontalDivider()
