@@ -168,13 +168,18 @@ private fun JsonObject.accountUser(): AccountUser = AccountUser(
 private fun JsonObject.str(name: String): String? =
     get(name)?.takeUnless { it.isJsonNull }?.let { runCatching { it.asString }.getOrNull() }
 
-// Android access is limited to regular Users and approved Retail Seller profiles.
-// Dealer and Manufacturer business profiles must use the web platform.
+// Android access is limited to User and approved Retail Seller accounts.
+// Pending applications do not change access. Approved Dealer/Manufacturer roles are web-only.
 private fun isMobileAccountRole(role: String): Boolean =
-    role.trim().equals("user", ignoreCase = true)
+    role.trim().equals("user", ignoreCase = true) ||
+        role.trim().equals("retail_seller", ignoreCase = true)
 
-private fun hasOnlyMobileProfiles(profiles: List<BusinessProfile>): Boolean =
-    profiles.all { it.profileType.trim().equals("retail_seller", ignoreCase = true) }
+private fun hasNoApprovedWebOnlyProfiles(profiles: List<BusinessProfile>): Boolean =
+    profiles.none {
+        val type = it.profileType.trim()
+        val status = it.status.trim()
+        type in listOf("dealer", "manufacturer") && status in listOf("approved", "suspended")
+    }
 
 private fun <T> Response<T>.failureMessage(fallback: String): String {
     val text = try { errorBody()?.string() } catch (_: Exception) { null }
@@ -250,8 +255,11 @@ private fun TMDealerApp(tokenStore: SecureTokenStore) {
                 )
             }.getOrNull()
         }
-        val activeId = body.get("active_profile_id")?.takeUnless { it.isJsonNull }?.asLong
-        activeProfile = profiles.firstOrNull { it.id == activeId && it.status == "approved" }
+        // Android has no profile switching: approved Retail Seller is selected automatically.
+        activeProfile = profiles.firstOrNull {
+            it.profileType.equals("retail_seller", ignoreCase = true) &&
+                it.status.equals("approved", ignoreCase = true)
+        }
     }
     fun clearSession() {
         ApiClient.accessToken = null
@@ -286,7 +294,7 @@ private fun TMDealerApp(tokenStore: SecureTokenStore) {
                 }
                 user = restored
                 loadProfiles()
-                if (!hasOnlyMobileProfiles(profiles)) {
+                if (!hasNoApprovedWebOnlyProfiles(profiles)) {
                     clearSession()
                     page = "role_denied"
                     return@LaunchedEffect
@@ -351,7 +359,7 @@ private fun TMDealerApp(tokenStore: SecureTokenStore) {
                                         ApiClient.accessToken = body.access_token
                                         user = account
                                         loadProfiles()
-                                        if (!hasOnlyMobileProfiles(profiles)) {
+                                        if (!hasNoApprovedWebOnlyProfiles(profiles)) {
                                             clearSession()
                                             page = "role_denied"
                                             return@launch
@@ -423,16 +431,6 @@ private fun TMDealerApp(tokenStore: SecureTokenStore) {
                         onPurchases = { navigate("purchases") },
                         onStatistics = { navigate("statistics") },
                         onSettings = { navigate("account") },
-                        onSeller = { profile ->
-                            scope.launch {
-                                try {
-                                    val response = api.switchProfile(ProfileSwitchRequest(profile_id = profile.id))
-                                    if (!response.isSuccessful || response.body()?.get("success")?.asBoolean != true) throw IllegalStateException(response.failureMessage("Не удалось выбрать профиль"))
-                                    activeProfile = profile
-                                    page = "seller"
-                                } catch (e: Exception) { globalError = e.message ?: "Не удалось выбрать профиль" }
-                            }
-                        },
                         onLogout = {
                             scope.launch { runCatching { api.logout() }; clearSession() }
                         }
@@ -442,10 +440,6 @@ private fun TMDealerApp(tokenStore: SecureTokenStore) {
                         language = language,
                         onLanguage = ::setLanguage,
                         onScan = { scanCode = ""; product = null; navigate("seller_scan") },
-                        onBuyerMode = {
-                            activeProfile = null
-                            page = "dashboard"
-                        },
                         onLogout = {
                             scope.launch { runCatching { api.logout() }; clearSession() }
                         }
@@ -770,7 +764,6 @@ private fun UserDashboard(
     onPurchases: () -> Unit,
     onStatistics: () -> Unit,
     onSettings: () -> Unit,
-    onSeller: (BusinessProfile) -> Unit,
     onLogout: () -> Unit
 ) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 22.dp, vertical = 18.dp),
@@ -808,27 +801,6 @@ private fun UserDashboard(
         DashboardAction(Icons.Default.History, tr(language, "Scan History"), tr(language, "View your recent activity"), onHistory)
         DashboardAction(Icons.Default.History, tr(language, "My purchases"), tr(language, "View products you confirmed buying"), onPurchases)
         DashboardAction(Icons.Default.BarChart, tr(language, "Statistics"), tr(language, "Review account statistics"), onStatistics)
-        val sellerProfiles = profiles.filter { it.profileType == "retail_seller" }
-        if (sellerProfiles.isNotEmpty()) {
-            Text("Retail Seller", color = Navy, fontWeight = FontWeight.Bold, fontSize = 18.sp)
-            sellerProfiles.forEach { profile ->
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(containerColor = Color.White)
-                ) {
-                    Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text(profile.companyName, color = Navy, fontWeight = FontWeight.Bold)
-                            Text(profile.status, color = Muted, fontSize = 12.sp)
-                        }
-                        if (profile.status == "approved") {
-                            Button(onClick = { onSeller(profile) }) { Text("Открыть") }
-                        }
-                    }
-                }
-            }
-        }
     }
 }
 
@@ -838,7 +810,6 @@ private fun RetailSellerDashboard(
     language: String,
     onLanguage: (String) -> Unit,
     onScan: () -> Unit,
-    onBuyerMode: () -> Unit,
     onLogout: () -> Unit
 ) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(22.dp), verticalArrangement = Arrangement.spacedBy(15.dp)) {
@@ -852,7 +823,6 @@ private fun RetailSellerDashboard(
         Text(tr(language, "Retail Seller workspace"), color = Navy, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold)
         Text(profile?.companyName.orEmpty(), color = Muted)
         DashboardAction(Icons.Default.QrCodeScanner, tr(language, "Register Sale"), "Проверить QR-код и зарегистрировать продажу", onScan)
-        OutlinedButton(onClick = onBuyerMode, modifier = Modifier.fillMaxWidth()) { Text(tr(language, "Switch to buyer mode")) }
     }
 }
 
