@@ -29,7 +29,7 @@ data class ProfileDto(
 )
 data class ProfilesResponse(val success: Boolean, val profiles: List<ProfileDto> = emptyList(), @SerializedName("active_profile_id") val activeProfileId: Long? = null)
 data class MeResponse(val success: Boolean, val user: LoginUser?)
-data class SelectProfileRequest(@SerializedName("profile_id") val profileId: Long)
+data class SelectProfileRequest(val action: String = "switch", @SerializedName("profile_id") val profileId: Long)
 data class SelectProfileResponse(val success: Boolean, val message: String?, @SerializedName("active_profile") val activeProfile: ProfileDto?)
 data class ScanRequest(val code: String)
 data class ProductDto(
@@ -77,7 +77,7 @@ interface ApiService {
     @GET("profiles.php")
     suspend fun profiles(): Response<ProfilesResponse>
 
-    @POST("profile/select.php")
+    @POST("profiles.php")
     suspend fun selectProfile(@Body request: SelectProfileRequest): Response<SelectProfileResponse>
 
     @POST("scan.php")
