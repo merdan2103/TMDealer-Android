@@ -440,7 +440,6 @@ private fun SellerScreen(
         Text(profile?.companyName.orEmpty(), color = Muted)
         OutlinedTextField(code, onCodeChange, label = { Text("QR-код товара") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
         OutlinedButton(onClick = onCameraScan, modifier = Modifier.fillMaxWidth(), enabled = !loading) { Text("Сканировать камерой") }
-        OutlinedButton(onClick = onCameraScan, modifier = Modifier.fillMaxWidth(), enabled = !loading) { Text("Сканировать камерой") }
         OutlinedButton(onClick = onScan, modifier = Modifier.fillMaxWidth(), enabled = !loading && code.isNotBlank()) { Text("Проверить введённый код") }
         HorizontalDivider()
         Text("Регистрация продажи", fontWeight = FontWeight.Bold, fontSize = 19.sp)
