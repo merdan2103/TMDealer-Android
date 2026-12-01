@@ -66,7 +66,7 @@ private fun TMDealerApp(store: SecureTokenStore) {
     var product by remember { mutableStateOf<ProductDto?>(null) }
     var buyerConsent by remember { mutableStateOf(false) }
     var buyerName by remember { mutableStateOf("") }
-    var buyerPhone by remember { mutableStateOf("") }
+    var buyerPhone by remember { mutableStateOf("") }\n    var scanReturnToSeller by remember { mutableStateOf(false) }
 
     fun runRequest(action: suspend () -> Unit) {
         scope.launch {
@@ -178,7 +178,7 @@ private fun TMDealerApp(store: SecureTokenStore) {
                 Page.DASHBOARD -> DashboardScreen(
                     user = user,
                     profiles = profiles,
-                    onScan = { productCode = ""; product = null; page = Page.SCAN },
+                    onScan = { scanReturnToSeller = false; productCode = ""; product = null; page = Page.SCAN },
                     onSeller = { profile ->
                         runRequest {
                             val response = api.selectProfile(SelectProfileRequest(profile.id))
@@ -401,7 +401,7 @@ private fun DashboardScreen(
 }
 
 @Composable
-private fun ScanScreen(code: String, onCodeChange: (String) -> Unit, loading: Boolean, onBack: () -> Unit, onVerify: () -> Unit) {
+private fun ScanScreen(code: String, onCodeChange: (String) -> Unit, loading: Boolean, onBack: () -> Unit, onCodeDetected: (String) -> Unit, onVerify: () -> Unit) {
     Column(Modifier.fillMaxSize().padding(22.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = "Назад") }
         Text("Проверка товара", fontSize = 28.sp, fontWeight = FontWeight.Bold, color = Navy)
@@ -436,7 +436,7 @@ private fun SellerScreen(
         Text("Кабинет Retail Seller", fontSize = 27.sp, fontWeight = FontWeight.Bold, color = Navy)
         Text(profile?.companyName.orEmpty(), color = Muted)
         OutlinedTextField(code, onCodeChange, label = { Text("QR-код товара") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-        OutlinedButton(onClick = onScan, modifier = Modifier.fillMaxWidth(), enabled = !loading && code.isNotBlank()) { Text("Проверить QR-код") }
+        OutlinedButton(onClick = onCameraScan, modifier = Modifier.fillMaxWidth(), enabled = !loading) { Text("Сканировать камерой") }\n        OutlinedButton(onClick = onScan, modifier = Modifier.fillMaxWidth(), enabled = !loading && code.isNotBlank()) { Text("Проверить введённый код") }
         HorizontalDivider()
         Text("Регистрация продажи", fontWeight = FontWeight.Bold, fontSize = 19.sp)
         Row(verticalAlignment = Alignment.CenterVertically) {
