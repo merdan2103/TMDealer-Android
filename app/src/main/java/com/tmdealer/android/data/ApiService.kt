@@ -27,7 +27,8 @@ data class ProfileDto(
     @SerializedName("manufacturer_id") val manufacturerId: Long? = null,
     @SerializedName("brand_name") val brandName: String? = null
 )
-data class ProfilesResponse(val success: Boolean, val profiles: List<ProfileDto> = emptyList(), @SerializedName("active_profile_id") val activeProfileId: Long? = null)\ndata class MeResponse(val success: Boolean, val user: LoginUser?)
+data class ProfilesResponse(val success: Boolean, val profiles: List<ProfileDto> = emptyList(), @SerializedName("active_profile_id") val activeProfileId: Long? = null)
+data class MeResponse(val success: Boolean, val user: LoginUser?)
 data class SelectProfileRequest(@SerializedName("profile_id") val profileId: Long)
 data class SelectProfileResponse(val success: Boolean, val message: String?, @SerializedName("active_profile") val activeProfile: ProfileDto?)
 data class ScanRequest(val code: String)
@@ -55,7 +56,10 @@ data class SellRequest(
 )
 
 interface ApiService {
-    @GET("auth/me.php")\n    suspend fun me(): Response<MeResponse>\n\n    @POST("auth/login.php")
+    @GET("auth/me.php")
+    suspend fun me(): Response<MeResponse>
+
+    @POST("auth/login.php")
     suspend fun login(@Body request: LoginRequest): Response<LoginResponse>
 
     @POST("auth/register.php")
