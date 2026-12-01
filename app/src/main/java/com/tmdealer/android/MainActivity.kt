@@ -40,6 +40,15 @@ private val Green = Color(0xFF20BF63)
 private val Muted = Color(0xFF526482)
 private val PageBg = Color(0xFFF5F8FC)
 
+
+private fun <T> Response<T>.failureMessage(fallback: String): String {
+    val raw = try { errorBody()?.string() } catch (_: Exception) { null }
+    val serverMessage = try {
+        raw?.let { JSONObject(it).optString("message").takeIf { value -> value.isNotBlank() } }
+    } catch (_: Exception) { null }
+    return serverMessage ?: "$fallback (HTTP $code())"
+}
+
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -55,6 +64,7 @@ class MainActivity : ComponentActivity() {
 }
 
 private enum class Page { LOADING, HOME, LOGIN, REGISTER, VERIFY, DASHBOARD, SCAN, PRODUCT, SELLER }
+
 
 @Composable
 private fun TMDealerApp(store: SecureTokenStore) {
@@ -149,15 +159,18 @@ private fun TMDealerApp(store: SecureTokenStore) {
                     onRegister = { page = Page.REGISTER }
                 )
                 Page.LOGIN -> AuthFrame("Вход в TMDealer", onBack = { page = Page.HOME }) {
-                    OutlinedTextField(username, { username = it }, label = { Text("Email или имя пользователя") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-                    OutlinedTextField(password, { password = it }, label = { Text("Пароль") }, modifier = Modifier.fillMaxWidth(), singleLine = true, visualTransformation = PasswordVisualTransformation())
+                    OutlinedTextField(username, { username = it }, label = { Text("Email или имя пользователя") }, modifier = Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(14.dp))
+                    OutlinedTextField(password, { password = it }, label = { Text("Пароль") }, modifier = Modifier.fillMaxWidth(), singleLine = true, visualTransformation = PasswordVisualTransformation(), shape = RoundedCornerShape(14.dp))
                     Button(
                         onClick = {
                             runRequest {
                                 val response = api.login(LoginRequest(username.trim(), password))
                                 val body = response.body()
-                                if (!response.isSuccessful || body?.success != true || body.accessToken == null || body.user == null) {
-                                    throw IllegalStateException(body?.message ?: "Неверные данные для входа")
+                                if (!response.isSuccessful) {
+                                    throw IllegalStateException(response.failureMessage("Не удалось войти"))
+                                }
+                                if (body?.success != true || body.accessToken.isNullOrBlank() || body.user == null) {
+                                    throw IllegalStateException(body?.message ?: "Сервер не вернул токен авторизации")
                                 }
                                 if (body.user.role != "user") {
                                     throw IllegalStateException("Мобильное приложение предназначено для User и Retail Seller. Для Manufacturer используйте веб-платформу.")
@@ -166,14 +179,21 @@ private fun TMDealerApp(store: SecureTokenStore) {
                                 store.save(body.accessToken)
                                 user = body.user
                                 val profileResponse = api.profiles()
-                                profiles = profileResponse.body()?.profiles.orEmpty()
-                                activeProfile = profiles.firstOrNull { it.id == profileResponse.body()?.activeProfileId && it.status == "approved" }
+                                val profileBody = profileResponse.body()
+                                if (!profileResponse.isSuccessful || profileBody?.success != true) {
+                                    ApiClient.accessToken = null
+                                    store.clear()
+                                    throw IllegalStateException(profileResponse.failureMessage("Не удалось загрузить профили"))
+                                }
+                                profiles = profileBody.profiles
+                                activeProfile = profiles.firstOrNull { it.id == profileBody.activeProfileId && it.status == "approved" }
                                 page = if (activeProfile?.profileType == "retail_seller") Page.SELLER else Page.DASHBOARD
                             }
                         },
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().height(52.dp),
+                        shape = RoundedCornerShape(28.dp),
                         enabled = !loading
-                    ) { Text(if (loading) "Выполняется..." else "Войти") }
+                    ) { Text(if (loading) "Выполняется..." else "Войти", fontSize = 16.sp, fontWeight = FontWeight.Bold) }
                     TextButton(onClick = { page = Page.REGISTER }) { Text("Создать аккаунт") }
                     TextButton(onClick = { message = "Восстановление пароля пока выполняется через веб-форму TMDealer." }) { Text("Забыли пароль?") }
                 }
@@ -367,12 +387,10 @@ private fun HomeScreen(onLogin: () -> Unit, onRegister: () -> Unit) {
 @Composable
 private fun Brand() {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(42.dp).background(Brush.linearGradient(listOf(Blue, Green)), RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
-            Text("T", color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.ExtraBold)
-        }
-        Spacer(Modifier.width(10.dp))
-        Text("TM", color = Navy, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold)
-        Text("Dealer", color = Blue, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold)
+        Image(painter = painterResource(id = R.mipmap.ic_launcher), contentDescription = "TMDealer", modifier = Modifier.size(44.dp))
+        Spacer(Modifier.width(9.dp))
+        Text("TM", color = Navy, fontSize = 25.sp, fontWeight = FontWeight.ExtraBold)
+        Text("Dealer", color = Blue, fontSize = 25.sp, fontWeight = FontWeight.ExtraBold)
     }
 }
 
@@ -391,11 +409,29 @@ private fun FeatureCard(number: String, title: String, description: String) {
 
 @Composable
 private fun AuthFrame(title: String, onBack: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.fillMaxSize().padding(22.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = "Назад") }
+    Column(
+        Modifier.fillMaxSize()
+            .background(Brush.verticalGradient(listOf(Color(0xFFEAF6FF), PageBg, Color.White)))
+            .verticalScroll(rememberScrollState())
+            .imePadding()
+            .padding(horizontal = 22.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = "Назад", tint = Navy) }
         Brand()
-        Text(title, fontSize = 28.sp, fontWeight = FontWeight.Bold, color = Navy)
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(title, fontSize = 29.sp, lineHeight = 34.sp, fontWeight = FontWeight.ExtraBold, color = Navy)
+            Text("Войдите в свой аккаунт TMDealer", fontSize = 15.sp, color = Muted)
+        }
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(22.dp),
+            colors = CardDefaults.cardColors(containerColor = Color.White),
+            elevation = CardDefaults.cardElevation(defaultElevation = 3.dp)
+        ) {
+            Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(13.dp), content = content)
+        }
+        Text("TMDealer — доверие в каждой покупке", color = Blue, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
     }
 }
 
