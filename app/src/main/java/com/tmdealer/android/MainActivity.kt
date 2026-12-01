@@ -327,12 +327,16 @@ private fun TMDealerApp(tokenStore: SecureTokenStore) {
                                         ApiClient.accessToken = body.access_token
                                         tokenStore.save(body.access_token)
                                         user = account
-                                        loadProfiles()
+                                        try {
+                                            loadProfiles()
+                                        } catch (profileError: Exception) {
+                                            profiles = emptyList()
+                                            activeProfile = null
+                                            globalError = profileError.message ?: "Профили временно недоступны"
+                                        }
                                         backStack.clear()
                                         page = if (activeProfile?.profileType == "retail_seller") "seller" else "dashboard"
                                     } catch (e: Exception) {
-                                        ApiClient.accessToken = null
-                                        tokenStore.clear()
                                         setError(e.message ?: "Не удалось выполнить вход")
                                     } finally { setBusy(false) }
                                 }
@@ -966,7 +970,7 @@ private fun HistoryPage(language: String, api: ApiService, purchasesOnly: Boolea
             if (!response.isSuccessful || body?.get("success")?.asBoolean != true) throw IllegalStateException(response.failureMessage("Не удалось загрузить историю"))
             val rows = body.getAsJsonArray("items") ?: JsonArray()
             items = rows.mapNotNull { runCatching { it.asJsonObject }.getOrNull() }
-                .filter { !purchasesOnly || it.get("is_purchased")?.asBoolean == true }
+                .filter { !purchasesOnly || (it.get("purchased_at") != null && !it.get("purchased_at").isJsonNull) }
         } catch (e: Exception) { error = e.message ?: "Ошибка загрузки истории" }
         finally { busy = false }
     }
