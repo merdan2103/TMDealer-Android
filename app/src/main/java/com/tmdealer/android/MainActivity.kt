@@ -520,7 +520,7 @@ private fun TMDealerApp(tokenStore: SecureTokenStore) {
                         onBack = ::goBack
                     )
                     "statistics" -> StatisticsPage(language, api, ::goBack)
-                    "account" -> AccountPlaceholder(language, ::goBack)
+                    "account" -> AccountSettingsPage(language, api, ::goBack) { updated -> user = updated }
                     else -> SessionErrorPage("Экран пока не реализован", onRetry = { page = "dashboard" }, onBack = ::goBack)
                 }
             }
@@ -1096,11 +1096,142 @@ private fun RoleDeniedPage(onBack: () -> Unit) {
 }
 
 @Composable
-private fun AccountPlaceholder(language: String, onBack: () -> Unit) {
-    Column(Modifier.fillMaxSize().padding(22.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = "Back") }
-        Text(tr(language, "Account settings"), color = Navy, fontSize = 24.sp, fontWeight = FontWeight.Bold)
-        Text("Настройки профиля будут подключены после подтверждения production API для account.php.", color = Muted)
+private fun AccountSettingsPage(
+    language: String,
+    api: ApiService,
+    onBack: () -> Unit,
+    onUpdated: (AccountUser) -> Unit
+) {
+    var fullName by remember { mutableStateOf("") }
+    var username by remember { mutableStateOf("") }
+    var email by remember { mutableStateOf("") }
+    var phone by remember { mutableStateOf("") }
+    var role by remember { mutableStateOf("") }
+    var status by remember { mutableStateOf("") }
+    var currentPassword by remember { mutableStateOf("") }
+    var newPassword by remember { mutableStateOf("") }
+    var confirmPassword by remember { mutableStateOf("") }
+    var newEmail by remember { mutableStateOf("") }
+    var emailCode by remember { mutableStateOf("") }
+    var loading by remember { mutableStateOf(true) }
+    var saving by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var notice by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+
+    fun applySnapshot(body: JsonObject) {
+        val account = body.getAsJsonObject("user") ?: throw IllegalStateException("Сервер не вернул данные аккаунта")
+        fullName = account.str("full_name") ?: ""
+        username = account.str("username") ?: ""
+        email = account.str("email") ?: ""
+        phone = account.str("phone") ?: ""
+        role = account.str("role") ?: ""
+        status = account.str("status") ?: ""
+        onUpdated(account.accountUser())
+    }
+
+    LaunchedEffect(Unit) {
+        try {
+            val response = api.account()
+            val body = response.body()
+            if (!response.isSuccessful || body?.get("success")?.asBoolean != true) {
+                throw IllegalStateException(response.failureMessage("Не удалось загрузить настройки аккаунта"))
+            }
+            applySnapshot(body)
+        } catch (e: Exception) {
+            error = e.message ?: "Ошибка загрузки настроек"
+        } finally {
+            loading = false
+        }
+    }
+
+    fun submit(action: String, values: Map<String, String>) {
+        scope.launch {
+            saving = true
+            error = null
+            notice = null
+            try {
+                val request = JsonObject().apply {
+                    addProperty("action", action)
+                    values.forEach { (key, value) -> addProperty(key, value) }
+                }
+                val response = api.accountAction(request)
+                val body = response.body()
+                if (!response.isSuccessful || body?.get("success")?.asBoolean != true) {
+                    throw IllegalStateException(response.failureMessage("Не удалось сохранить изменения"))
+                }
+                notice = body.str("message") ?: "Изменения сохранены"
+                if (body.getAsJsonObject("user") != null) applySnapshot(body)
+                if (action == "change_password") {
+                    currentPassword = ""; newPassword = ""; confirmPassword = ""
+                }
+                if (action == "request_email_change") newEmail = ""
+                if (action == "confirm_email_change") emailCode = ""
+            } catch (e: Exception) {
+                error = e.message ?: "Ошибка выполнения запроса"
+            } finally {
+                saving = false
+            }
+        }
+    }
+
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(22.dp),
+        verticalArrangement = Arrangement.spacedBy(13.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = "Back") }
+            Text(tr(language, "Account settings"), color = Navy, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+        }
+        if (loading) CircularProgressIndicator()
+        else {
+            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            notice?.let { Text(it, color = Teal, fontWeight = FontWeight.Medium) }
+            Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                    Text("Информация аккаунта", color = Navy, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                    AccountReadOnlyField("Имя пользователя", username)
+                    AccountReadOnlyField("Email", email)
+                    AccountReadOnlyField("Тип аккаунта", role)
+                    AccountReadOnlyField("Статус", status)
+                }
+            }
+            Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Личные данные", color = Navy, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                    OutlinedTextField(fullName, { fullName = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Полное имя") }, singleLine = true)
+                    OutlinedTextField(phone, { phone = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Телефон") }, singleLine = true)
+                    Button(onClick = { submit("update_profile", mapOf("full_name" to fullName.trim(), "phone" to phone.trim())) }, enabled = !saving && fullName.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text("Сохранить профиль") }
+                }
+            }
+            Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Изменить пароль", color = Navy, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                    OutlinedTextField(currentPassword, { currentPassword = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Текущий пароль") }, visualTransformation = PasswordVisualTransformation(), singleLine = true)
+                    OutlinedTextField(newPassword, { newPassword = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Новый пароль (минимум 12 символов)") }, visualTransformation = PasswordVisualTransformation(), singleLine = true)
+                    OutlinedTextField(confirmPassword, { confirmPassword = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Подтвердите новый пароль") }, visualTransformation = PasswordVisualTransformation(), singleLine = true)
+                    Button(onClick = { submit("change_password", mapOf("current_password" to currentPassword, "new_password" to newPassword, "confirm_password" to confirmPassword)) }, enabled = !saving && currentPassword.isNotBlank() && newPassword.length >= 12 && newPassword == confirmPassword, modifier = Modifier.fillMaxWidth()) { Text("Изменить пароль") }
+                }
+            }
+            Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Изменить Email", color = Navy, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                    OutlinedTextField(newEmail, { newEmail = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Новый Email") }, singleLine = true)
+                    Button(onClick = { submit("request_email_change", mapOf("new_email" to newEmail.trim())) }, enabled = !saving && newEmail.contains("@"), modifier = Modifier.fillMaxWidth()) { Text("Отправить код подтверждения") }
+                    OutlinedTextField(emailCode, { emailCode = it.filter(Char::isDigit).take(6) }, modifier = Modifier.fillMaxWidth(), label = { Text("Код из Email") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true)
+                    Button(onClick = { submit("confirm_email_change", mapOf("email_code" to emailCode.trim())) }, enabled = !saving && emailCode.length == 6, modifier = Modifier.fillMaxWidth()) { Text("Подтвердить новый Email") }
+                }
+            }
+        }
+        if (saving) CircularProgressIndicator()
+    }
+}
+
+@Composable
+private fun AccountReadOnlyField(label: String, value: String) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(label, color = Muted, fontSize = 11.sp)
+        Text(value.ifBlank { "—" }, color = Navy, fontWeight = FontWeight.Medium)
     }
 }
 
