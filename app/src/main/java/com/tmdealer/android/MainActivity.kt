@@ -202,7 +202,6 @@ private fun TMDealerApp(store: SecureTokenStore) {
                     buyerPhone = buyerPhone,
                     onBuyerPhone = { buyerPhone = it },
                     loading = loading,
-                    onCameraScan = { page = Page.SCAN },
                     onScan = {
                         runRequest {
                             val response = api.scan(ScanRequest(productCode.trim()))
