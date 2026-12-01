@@ -263,11 +263,16 @@ private fun TMDealerApp(tokenStore: SecureTokenStore) {
         if (backStack.isNotEmpty()) {
             page = backStack.removeAt(backStack.lastIndex)
             globalError = null
+        } else if (user != null && page in listOf("dashboard", "seller")) {
+            // The authenticated dashboard is not the app root. Back/edge-swipe
+            // must return to the landing page instead of finishing the Activity.
+            page = "home"
+            globalError = null
         } else if (user == null && page != "home") {
             page = "home"
+            globalError = null
         }
-        // At the app root, do not consume Back: Android handles the system
-        // edge-swipe/back gesture and closes the activity normally.
+        // Only the landing page is the true app root; system Back may exit there.
     }
     fun setLanguage(value: String) {
         language = value
@@ -320,7 +325,11 @@ private fun TMDealerApp(tokenStore: SecureTokenStore) {
         page = "home"
         backStack.clear()
     }
-    BackHandler(enabled = backStack.isNotEmpty() || (user == null && page != "home")) { goBack() }
+    BackHandler(
+        enabled = backStack.isNotEmpty() ||
+            (user != null && page in listOf("dashboard", "seller")) ||
+            (user == null && page != "home")
+    ) { goBack() }
 
     LaunchedEffect(Unit) {
         if (ApiClient.accessToken != null) {
