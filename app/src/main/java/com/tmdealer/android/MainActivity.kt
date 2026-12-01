@@ -172,6 +172,27 @@ private fun JsonObject.str(name: String): String? =
 
 // Android access is limited to User and approved Retail Seller accounts.
 // Pending applications do not change access. Approved Dealer/Manufacturer roles are web-only.
+/**
+ * QR labels encode a public verification URL, while the API expects only
+ * product_codes.code_value (for example: TM-261201-8212CB1E6986502D).
+ * Accept raw codes and URLs from our own verification domain only.
+ */
+private fun normalizeQrPayload(raw: String): String {
+    val value = raw.trim()
+    if (value.isEmpty()) return value
+    if (!value.startsWith("http://", ignoreCase = true) &&
+        !value.startsWith("https://", ignoreCase = true)) return value
+
+    val uri = android.net.Uri.parse(value)
+    val host = uri.host?.lowercase()
+    require(host == "tmdealer.nstruebel.com") { "QR-код содержит неизвестную ссылку" }
+    val segments = uri.pathSegments
+    require(segments.size == 2 && segments[0].equals("verify", ignoreCase = true)) {
+        "Некорректная ссылка QR-кода TMDealer"
+    }
+    return segments[1].trim()
+}
+
 private fun isMobileAccountRole(role: String): Boolean =
     role.trim().equals("user", ignoreCase = true) ||
         role.trim().equals("retail_seller", ignoreCase = true)
@@ -905,7 +926,8 @@ private fun ScanPage(
                 busy = true
                 scope.launch {
                     try {
-                        val response = api.scan(ScanRequest(code.trim()))
+                        val normalizedCode = normalizeQrPayload(code)
+                        val response = api.scan(ScanRequest(normalizedCode))
                         val body = response.body()
                         if (!response.isSuccessful || body?.get("success")?.asBoolean != true || body.get("found")?.asBoolean != true) {
                             throw IllegalStateException(response.failureMessage("Товар не найден"))
