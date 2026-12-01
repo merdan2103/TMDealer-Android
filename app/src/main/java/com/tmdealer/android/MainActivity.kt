@@ -1202,11 +1202,20 @@ private fun HistoryPage(language: String, api: ApiService, purchasesOnly: Boolea
     var busy by remember { mutableStateOf(true) }
     LaunchedEffect(purchasesOnly, scanFilter) {
         try {
-            val response = api.history(limit = 100, offset = 0)
-            val body = response.body()
-            if (!response.isSuccessful || body?.get("success")?.asBoolean != true) throw IllegalStateException(response.failureMessage("Не удалось загрузить историю"))
-            val rows = body.getAsJsonArray("items") ?: JsonArray()
-            val loaded = rows.mapNotNull { runCatching { it.asJsonObject }.getOrNull() }
+            val loaded = mutableListOf<JsonObject>()
+            var offset = 0
+            while (true) {
+                val response = api.history(limit = 100, offset = offset)
+                val body = response.body()
+                if (!response.isSuccessful || body?.get("success")?.asBoolean != true) {
+                    throw IllegalStateException(response.failureMessage("Не удалось загрузить историю"))
+                }
+                val rows = body.getAsJsonArray("items") ?: JsonArray()
+                val batch = rows.mapNotNull { runCatching { it.asJsonObject }.getOrNull() }
+                loaded.addAll(batch)
+                if (batch.size < 100) break
+                offset += batch.size
+            }
             items = when {
                 purchasesOnly -> loaded.filter { it.str("purchased_at") != null }
                 scanFilter == "found" -> loaded.filter { it.str("result") == "found" }
@@ -1253,13 +1262,21 @@ private fun SalesHistoryPage(language: String, api: ApiService, onBack: () -> Un
     var busy by remember { mutableStateOf(true) }
     LaunchedEffect(Unit) {
         try {
-            val response = api.sales(limit = 100, offset = 0)
-            val body = response.body()
-            if (!response.isSuccessful || body?.get("success")?.asBoolean != true) {
-                throw IllegalStateException(response.failureMessage("Не удалось загрузить историю продаж"))
+            val loaded = mutableListOf<JsonObject>()
+            var offset = 0
+            while (true) {
+                val response = api.sales(limit = 100, offset = offset)
+                val body = response.body()
+                if (!response.isSuccessful || body?.get("success")?.asBoolean != true) {
+                    throw IllegalStateException(response.failureMessage("Не удалось загрузить историю продаж"))
+                }
+                val rows = body.getAsJsonArray("items") ?: JsonArray()
+                val batch = rows.mapNotNull { runCatching { it.asJsonObject }.getOrNull() }
+                loaded.addAll(batch)
+                if (batch.size < 100) break
+                offset += batch.size
             }
-            val rows = body.getAsJsonArray("items") ?: JsonArray()
-            items = rows.mapNotNull { runCatching { it.asJsonObject }.getOrNull() }
+            items = loaded
         } catch (e: Exception) {
             error = e.message ?: "Ошибка загрузки истории продаж"
         } finally {
