@@ -75,6 +75,12 @@ interface ApiService {
     @GET("api/v1/auth/me")
     suspend fun me(): Response<JsonObject>
 
+    @GET("api/v1/account")
+    suspend fun account(): Response<JsonObject>
+
+    @POST("api/v1/account")
+    suspend fun accountAction(@Body request: JsonObject): Response<JsonObject>
+
     @GET("api/v1/profiles")
     suspend fun profiles(): Response<JsonObject>
 
