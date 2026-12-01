@@ -506,6 +506,7 @@ private fun TMDealerApp(tokenStore: SecureTokenStore) {
                         language = language,
                         product = product,
                         loading = busy,
+                        message = globalError,
                         sellerMode = activeProfile?.profileType == "retail_seller",
                         buyerConsent = buyerConsent,
                         onConsent = { buyerConsent = it },
@@ -996,6 +997,7 @@ private fun ProductPage(
     language: String,
     product: JsonObject?,
     loading: Boolean,
+    message: String?,
     sellerMode: Boolean,
     buyerConsent: Boolean,
     onConsent: (Boolean) -> Unit,
@@ -1023,6 +1025,7 @@ private fun ProductPage(
             )
         }
         Text(product?.str("product_name") ?: "Товар", color = Navy, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold)
+        message?.let { Text(it, color = if (it.contains("ошиб", ignoreCase = true) || it.contains("не удалось", ignoreCase = true)) MaterialTheme.colorScheme.error else Teal) }
         ProductInfoField(tr(language, "Manufacturer"), product?.str("manufacturer_name"))
         ProductInfoField(tr(language, "Category"), product?.str("category_name"))
         ProductInfoField(tr(language, "Model"), product?.str("model"))
