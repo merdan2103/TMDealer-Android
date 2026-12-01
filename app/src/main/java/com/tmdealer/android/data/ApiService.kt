@@ -48,10 +48,7 @@ data class SellRequest(
     val buyer_phone: String? = null
 )
 
-data class ProfileSwitchRequest(
-    val action: String = "switch",
-    val profile_id: Long
-)
+data class ProfileSelectRequest(val profile_id: Long)
 
 interface ApiService {
     @POST("api/v1/auth/login")
@@ -84,8 +81,8 @@ interface ApiService {
     @GET("api/v1/profiles")
     suspend fun profiles(): Response<JsonObject>
 
-    @POST("api/v1/profiles")
-    suspend fun switchProfile(@Body request: ProfileSwitchRequest): Response<JsonObject>
+    @POST("api/v1/profile/select")
+    suspend fun selectProfile(@Body request: ProfileSelectRequest): Response<JsonObject>
 
     @POST("api/v1/scan")
     suspend fun scan(@Body request: ScanRequest): Response<JsonObject>
