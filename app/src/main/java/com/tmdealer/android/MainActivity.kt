@@ -305,6 +305,7 @@ private fun TMDealerApp(tokenStore: SecureTokenStore) {
                         onProfile = { navigate("dashboard") }
                     )
                     "login" -> LoginPage(
+                        language = language,
                         onBack = ::goBack,
                         onRegister = { navigate("register") },
                         onSubmit = { login, password, setError, setBusy ->
@@ -344,6 +345,7 @@ private fun TMDealerApp(tokenStore: SecureTokenStore) {
                         }
                     )
                     "register" -> RegisterPage(
+                        language = language,
                         onBack = ::goBack,
                         onSubmit = { fullName, username, email, phone, password, confirm, setBusy, setError ->
                             setBusy(true)
@@ -361,6 +363,7 @@ private fun TMDealerApp(tokenStore: SecureTokenStore) {
                         }
                     )
                     "verify" -> VerifyPage(
+                        language = language,
                         email = pendingEmail,
                         onBack = ::goBack,
                         onVerify = { code, setBusy, setError ->
