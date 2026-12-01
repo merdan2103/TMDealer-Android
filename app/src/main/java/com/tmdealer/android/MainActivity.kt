@@ -981,13 +981,17 @@ private fun ScanPage(
             if (!busy) submitCode(value)
         })
         OutlinedTextField(code, { code = it }, modifier = Modifier.fillMaxWidth(), label = { Text(tr(language, "QR code")) }, singleLine = true)
-        Button(
-            onClick = { submitCode(code) },
-            modifier = Modifier.fillMaxWidth().height(52.dp),
-            enabled = !busy && code.isNotBlank()
-        ) {
-            if (busy) CircularProgressIndicator(Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
-            else Text(if (sellerMode) tr(language, "Register Sale") else tr(language, "Verify a product"))
+        // Buyer QR scans are submitted automatically by QrCameraScanner.
+        // Keep manual submission only for Retail Seller as a fallback.
+        if (sellerMode) {
+            Button(
+                onClick = { submitCode(code) },
+                modifier = Modifier.fillMaxWidth().height(52.dp),
+                enabled = !busy && code.isNotBlank()
+            ) {
+                if (busy) CircularProgressIndicator(Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
+                else Text(tr(language, "Register Sale"))
+            }
         }
     }
 }
