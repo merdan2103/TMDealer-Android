@@ -78,7 +78,7 @@ private fun TMDealerApp(store: SecureTokenStore) {
         }
     }
 
-    fun clearSession() {
+    LaunchedEffect(ApiClient.accessToken) {\n        if (ApiClient.accessToken != null && user == null) {\n            try {\n                val meResponse = api.me()\n                val restoredUser = meResponse.body()?.user\n                if (meResponse.isSuccessful && restoredUser != null && restoredUser.role == "user") {\n                    user = restoredUser\n                    val profileResponse = api.profiles()\n                    profiles = profileResponse.body()?.profiles.orEmpty()\n                    activeProfile = profiles.firstOrNull { it.id == profileResponse.body()?.activeProfileId && it.status == "approved" }\n                    page = if (activeProfile?.profileType == "retail_seller") Page.SELLER else Page.DASHBOARD\n                } else {\n                    store.clear()\n                    ApiClient.accessToken = null\n                    page = Page.HOME\n                }\n            } catch (_: Exception) {\n                message = "Не удалось восстановить сессию. Проверьте подключение к интернету."\n            }\n        }\n    }\n\n    fun clearSession() {
         ApiClient.accessToken = null
         store.clear()
         user = null
@@ -246,7 +246,7 @@ private fun TMDealerApp(store: SecureTokenStore) {
                     product = product,
                     loading = loading,
                     onBack = { page = if (activeProfile?.profileType == "retail_seller") Page.SELLER else Page.SCAN },
-                    onPurchase = {
+                    canPurchase = activeProfile?.profileType != "retail_seller",\n                    onPurchase = {
                         runRequest {
                             val response = api.confirmPurchase(ScanRequest(product?.codeValue.orEmpty()))
                             val body = response.body()
@@ -453,7 +453,7 @@ private fun SellerScreen(
 }
 
 @Composable
-private fun ProductScreen(product: ProductDto?, loading: Boolean, onBack: () -> Unit, onPurchase: () -> Unit) {
+private fun ProductScreen(product: ProductDto?, loading: Boolean, canPurchase: Boolean, onBack: () -> Unit, onPurchase: () -> Unit) {
     Column(Modifier.fillMaxSize().padding(22.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = "Назад") }
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -467,7 +467,7 @@ private fun ProductScreen(product: ProductDto?, loading: Boolean, onBack: () -> 
         ProductField("Модель", product?.model)
         ProductField("Страна происхождения", product?.countryOfOrigin)
         ProductField("Код маркировки", product?.codeValue)
-        if (product?.isSold == true) {
+        if (!canPurchase) {\n            Text("Регистрация продажи доступна только в кабинете Retail Seller.", color = Muted)\n        } else if (product?.isSold == true) {
             Text(if (product.isPurchased) "Покупка уже подтверждена этим аккаунтом." else "Этот QR-код уже использован.", color = Muted)
         } else {
             Button(onClick = onPurchase, modifier = Modifier.fillMaxWidth(), enabled = !loading) { Text("Я купил этот товар") }
