@@ -46,7 +46,7 @@ private fun <T> Response<T>.failureMessage(fallback: String): String {
     val serverMessage = try {
         raw?.let { JSONObject(it).optString("message").takeIf { value -> value.isNotBlank() } }
     } catch (_: Exception) { null }
-    return serverMessage ?: "$fallback (HTTP $code())"
+    return serverMessage ?: "$fallback (HTTP ${code()})"
 }
 
 class MainActivity : ComponentActivity() {
@@ -387,7 +387,7 @@ private fun HomeScreen(onLogin: () -> Unit, onRegister: () -> Unit) {
 @Composable
 private fun Brand() {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Image(painter = painterResource(id = R.mipmap.ic_launcher), contentDescription = "TMDealer", modifier = Modifier.size(44.dp))
+        Image(painter = painterResource(id = R.drawable.tmdealer_logo), contentDescription = "TMDealer", modifier = Modifier.size(44.dp))
         Spacer(Modifier.width(9.dp))
         Text("TM", color = Navy, fontSize = 25.sp, fontWeight = FontWeight.ExtraBold)
         Text("Dealer", color = Blue, fontSize = 25.sp, fontWeight = FontWeight.ExtraBold)
