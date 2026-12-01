@@ -12,6 +12,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.BarChart
@@ -22,6 +24,8 @@ import androidx.compose.material.icons.filled.Logout
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Verified
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -230,7 +234,12 @@ private fun TMDealerApp(tokenStore: SecureTokenStore) {
         globalError = null
     }
     fun goBack() {
-        page = if (backStack.isNotEmpty()) backStack.removeAt(backStack.lastIndex) else "home"
+        if (user != null) {
+            backStack.clear()
+            page = if (activeProfile?.profileType == "retail_seller") "seller" else "dashboard"
+        } else {
+            page = if (backStack.isNotEmpty()) backStack.removeAt(backStack.lastIndex) else "home"
+        }
     }
     fun setLanguage(value: String) {
         language = value
@@ -271,7 +280,7 @@ private fun TMDealerApp(tokenStore: SecureTokenStore) {
         page = "home"
         backStack.clear()
     }
-    BackHandler(enabled = backStack.isNotEmpty()) { goBack() }
+    BackHandler(enabled = true) { goBack() }
 
     LaunchedEffect(Unit) {
         if (ApiClient.accessToken != null) {
@@ -320,7 +329,23 @@ private fun TMDealerApp(tokenStore: SecureTokenStore) {
     ) {
         CompositionLocalProvider(AppLanguage provides language) {
             Surface(
-                modifier = Modifier.fillMaxSize().safeDrawingPadding(),
+                modifier = Modifier.fillMaxSize().safeDrawingPadding().pointerInput(page, user, activeProfile) {
+                    var totalDrag = 0f
+                    detectHorizontalDragGestures(
+                        onHorizontalDrag = { _, amount -> totalDrag += amount },
+                        onDragEnd = {
+                            if (kotlin.math.abs(totalDrag) > 90f && user != null) {
+                                backStack.clear()
+                                page = if (activeProfile?.profileType == "retail_seller") "seller" else "dashboard"
+                            } else if (kotlin.math.abs(totalDrag) > 90f && page != "home") {
+                                backStack.clear()
+                                page = "home"
+                            }
+                            totalDrag = 0f
+                        },
+                        onDragCancel = { totalDrag = 0f }
+                    )
+                },
                 color = Pale
             ) {
                 when (page) {
@@ -440,6 +465,9 @@ private fun TMDealerApp(tokenStore: SecureTokenStore) {
                         language = language,
                         onLanguage = ::setLanguage,
                         onScan = { scanCode = ""; product = null; navigate("seller_scan") },
+                        onHistory = { navigate("history") },
+                        onStatistics = { navigate("statistics") },
+                        onSettings = { navigate("account") },
                         onLogout = {
                             scope.launch { runCatching { api.logout() }; clearSession() }
                         }
@@ -634,6 +662,23 @@ private fun LanguagePicker(current: String, onSelected: (String) -> Unit) {
 }
 
 @Composable
+private fun PasswordInputField(value: String, onValueChange: (String) -> Unit, label: String) {
+    var visible by remember { mutableStateOf(false) }
+    OutlinedTextField(
+        value = value, onValueChange = onValueChange, modifier = Modifier.fillMaxWidth(),
+        label = { Text(label) }, singleLine = true,
+        visualTransformation = if (visible) androidx.compose.ui.text.input.VisualTransformation.None else PasswordVisualTransformation(),
+        trailingIcon = {
+            IconButton(onClick = { visible = !visible }) {
+                Icon(if (visible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                    contentDescription = if (visible) "Hide password" else "Show password", tint = Muted)
+            }
+        },
+        shape = RoundedCornerShape(14.dp)
+    )
+}
+
+@Composable
 private fun LoginPage(
     language: String,
     onBack: () -> Unit,
@@ -651,9 +696,7 @@ private fun LoginPage(
     ) {
         OutlinedTextField(login, { login = it; error = null }, label = { Text(tr(language, "Email or username")) },
             modifier = Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(14.dp))
-        OutlinedTextField(password, { password = it; error = null }, label = { Text(tr(language, "Password")) },
-            modifier = Modifier.fillMaxWidth(), singleLine = true, visualTransformation = PasswordVisualTransformation(),
-            shape = RoundedCornerShape(14.dp))
+        PasswordInputField(password, { password = it; error = null }, tr(language, "Password"))
         error?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 13.sp) }
         Button(
             onClick = {
@@ -690,8 +733,8 @@ private fun RegisterPage(
         OutlinedTextField(username, { username = it }, label = { Text(tr(language, "Username")) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
         OutlinedTextField(email, { email = it }, label = { Text(tr(language, "Email address")) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
         OutlinedTextField(phone, { phone = it }, label = { Text(tr(language, "Phone number")) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-        OutlinedTextField(password, { password = it }, label = { Text(tr(language, "Password (minimum 12 characters)")) }, modifier = Modifier.fillMaxWidth(), singleLine = true, visualTransformation = PasswordVisualTransformation())
-        OutlinedTextField(confirm, { confirm = it }, label = { Text(tr(language, "Confirm password")) }, modifier = Modifier.fillMaxWidth(), singleLine = true, visualTransformation = PasswordVisualTransformation())
+        PasswordInputField(password, { password = it }, tr(language, "Password (minimum 12 characters)"))
+        PasswordInputField(confirm, { confirm = it }, tr(language, "Confirm password"))
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         Button(
             onClick = { onSubmit(fullName, username, email, phone, password, confirm, { busy = it }, { error = it }) },
@@ -810,6 +853,9 @@ private fun RetailSellerDashboard(
     language: String,
     onLanguage: (String) -> Unit,
     onScan: () -> Unit,
+    onHistory: () -> Unit,
+    onStatistics: () -> Unit,
+    onSettings: () -> Unit,
     onLogout: () -> Unit
 ) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(22.dp), verticalArrangement = Arrangement.spacedBy(15.dp)) {
@@ -817,12 +863,15 @@ private fun RetailSellerDashboard(
             BrandLogo()
             Row(verticalAlignment = Alignment.CenterVertically) {
                 LanguagePicker(language, onLanguage)
+                IconButton(onClick = onSettings) { Icon(Icons.Default.Person, "Account settings", tint = Navy) }
                 IconButton(onClick = onLogout) { Icon(Icons.Default.Logout, "Sign out", tint = Navy) }
             }
         }
         Text(tr(language, "Retail Seller workspace"), color = Navy, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold)
         Text(profile?.companyName.orEmpty(), color = Muted)
         DashboardAction(Icons.Default.QrCodeScanner, tr(language, "Register Sale"), "Проверить QR-код и зарегистрировать продажу", onScan)
+        DashboardAction(Icons.Default.History, tr(language, "Scan History"), tr(language, "View your recent activity"), onHistory)
+        DashboardAction(Icons.Default.BarChart, tr(language, "Statistics"), tr(language, "Review account statistics"), onStatistics)
     }
 }
 
@@ -1187,9 +1236,9 @@ private fun AccountSettingsPage(
             Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Изменить пароль", color = Navy, fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                    OutlinedTextField(currentPassword, { currentPassword = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Текущий пароль") }, visualTransformation = PasswordVisualTransformation(), singleLine = true)
-                    OutlinedTextField(newPassword, { newPassword = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Новый пароль (минимум 12 символов)") }, visualTransformation = PasswordVisualTransformation(), singleLine = true)
-                    OutlinedTextField(confirmPassword, { confirmPassword = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Подтвердите новый пароль") }, visualTransformation = PasswordVisualTransformation(), singleLine = true)
+                    PasswordInputField(currentPassword, { currentPassword = it }, "Текущий пароль")
+                    PasswordInputField(newPassword, { newPassword = it }, "Новый пароль (минимум 12 символов)")
+                    PasswordInputField(confirmPassword, { confirmPassword = it }, "Подтвердите новый пароль")
                     Button(onClick = { submit("change_password", mapOf("current_password" to currentPassword, "new_password" to newPassword, "confirm_password" to confirmPassword)) }, enabled = !saving && currentPassword.isNotBlank() && newPassword.length >= 12 && newPassword == confirmPassword, modifier = Modifier.fillMaxWidth()) { Text("Изменить пароль") }
                 }
             }
