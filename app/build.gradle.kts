@@ -12,7 +12,7 @@ android {
         targetSdk = 35
         versionCode = 1
         versionName = "2.0.0"
-        buildConfigField("String", "API_BASE_URL", "\"https://tmdealer.nstruebel.com/api/v1/\"")
+        buildConfigField("String", "API_BASE_URL", "\"https://tmdealer.nstruebel.com/\"")
     }
     buildFeatures { compose = true; buildConfig = true }
     compileOptions {
