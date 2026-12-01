@@ -12,8 +12,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.BarChart
@@ -234,12 +232,14 @@ private fun TMDealerApp(tokenStore: SecureTokenStore) {
         globalError = null
     }
     fun goBack() {
-        if (user != null) {
-            backStack.clear()
-            page = if (activeProfile?.profileType == "retail_seller") "seller" else "dashboard"
-        } else {
-            page = if (backStack.isNotEmpty()) backStack.removeAt(backStack.lastIndex) else "home"
+        if (backStack.isNotEmpty()) {
+            page = backStack.removeAt(backStack.lastIndex)
+            globalError = null
+        } else if (user == null && page != "home") {
+            page = "home"
         }
+        // At the app root, do not consume Back: Android handles the system
+        // edge-swipe/back gesture and closes the activity normally.
     }
     fun setLanguage(value: String) {
         language = value
@@ -280,7 +280,7 @@ private fun TMDealerApp(tokenStore: SecureTokenStore) {
         page = "home"
         backStack.clear()
     }
-    BackHandler(enabled = true) { goBack() }
+    BackHandler(enabled = backStack.isNotEmpty() || (user == null && page != "home")) { goBack() }
 
     LaunchedEffect(Unit) {
         if (ApiClient.accessToken != null) {
@@ -329,23 +329,7 @@ private fun TMDealerApp(tokenStore: SecureTokenStore) {
     ) {
         CompositionLocalProvider(AppLanguage provides language) {
             Surface(
-                modifier = Modifier.fillMaxSize().safeDrawingPadding().pointerInput(page, user, activeProfile) {
-                    var totalDrag = 0f
-                    detectHorizontalDragGestures(
-                        onHorizontalDrag = { _, amount -> totalDrag += amount },
-                        onDragEnd = {
-                            if (kotlin.math.abs(totalDrag) > 90f && user != null) {
-                                backStack.clear()
-                                page = if (activeProfile?.profileType == "retail_seller") "seller" else "dashboard"
-                            } else if (kotlin.math.abs(totalDrag) > 90f && page != "home") {
-                                backStack.clear()
-                                page = "home"
-                            }
-                            totalDrag = 0f
-                        },
-                        onDragCancel = { totalDrag = 0f }
-                    )
-                },
+                modifier = Modifier.fillMaxSize().safeDrawingPadding(),
                 color = Pale
             ) {
                 when (page) {
