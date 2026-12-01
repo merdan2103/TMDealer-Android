@@ -166,6 +166,14 @@ private fun JsonObject.accountUser(): AccountUser = AccountUser(
 private fun JsonObject.str(name: String): String? =
     get(name)?.takeUnless { it.isJsonNull }?.let { runCatching { it.asString }.getOrNull() }
 
+// Android access is limited to regular Users and approved Retail Seller profiles.
+// Dealer and Manufacturer business profiles must use the web platform.
+private fun isMobileAccountRole(role: String): Boolean =
+    role.trim().equals("user", ignoreCase = true)
+
+private fun hasOnlyMobileProfiles(profiles: List<BusinessProfile>): Boolean =
+    profiles.all { it.profileType.trim().equals("retail_seller", ignoreCase = true) }
+
 private fun <T> Response<T>.failureMessage(fallback: String): String {
     val text = try { errorBody()?.string() } catch (_: Exception) { null }
     val message = runCatching { text?.let { com.google.gson.JsonParser.parseString(it).asJsonObject.get("message")?.asString } }.getOrNull()
@@ -269,9 +277,18 @@ private fun TMDealerApp(tokenStore: SecureTokenStore) {
                     throw IllegalStateException(response.failureMessage("Не удалось восстановить сессию"))
                 }
                 val restored = account.accountUser()
-                if (restored.role != "user") throw IllegalStateException("Для этой роли используйте веб-платформу TMDealer.")
+                if (!isMobileAccountRole(restored.role)) {
+                    clearSession()
+                    page = "role_denied"
+                    return@LaunchedEffect
+                }
                 user = restored
                 loadProfiles()
+                if (!hasOnlyMobileProfiles(profiles)) {
+                    clearSession()
+                    page = "role_denied"
+                    return@LaunchedEffect
+                }
                 page = if (activeProfile?.profileType == "retail_seller") "seller" else "dashboard"
             } catch (e: Exception) {
                 globalError = e.message ?: "Нет соединения с сервером"
@@ -322,19 +339,22 @@ private fun TMDealerApp(tokenStore: SecureTokenStore) {
                                             throw IllegalStateException(body?.message ?: "Сервер не вернул токен авторизации")
                                         }
                                         val account = body.user.accountUser()
-                                        if (account.role != "user") {
-                                            throw IllegalStateException("Мобильное приложение предназначено для User и Retail Seller.")
+                                        if (!isMobileAccountRole(account.role)) {
+                                            clearSession()
+                                            page = "role_denied"
+                                            return@launch
                                         }
+                                        // The profile list is part of the authorization decision:
+                                        // fail closed if it cannot be loaded or contains a Dealer/Manufacturer profile.
                                         ApiClient.accessToken = body.access_token
-                                        tokenStore.save(body.access_token)
                                         user = account
-                                        try {
-                                            loadProfiles()
-                                        } catch (profileError: Exception) {
-                                            profiles = emptyList()
-                                            activeProfile = null
-                                            globalError = profileError.message ?: "Профили временно недоступны"
+                                        loadProfiles()
+                                        if (!hasOnlyMobileProfiles(profiles)) {
+                                            clearSession()
+                                            page = "role_denied"
+                                            return@launch
                                         }
+                                        tokenStore.save(body.access_token)
                                         backStack.clear()
                                         page = if (activeProfile?.profileType == "retail_seller") "seller" else "dashboard"
                                     } catch (e: Exception) {
@@ -390,6 +410,7 @@ private fun TMDealerApp(tokenStore: SecureTokenStore) {
                         }
                     )
                     "session_error" -> SessionErrorPage(globalError ?: "Не удалось связаться с сервером", onRetry = { page = "checking" }, onBack = ::clearSession)
+                    "role_denied" -> RoleDeniedPage(onBack = ::clearSession)
                     "dashboard" -> UserDashboard(
                         user = user,
                         profiles = profiles,
@@ -1051,6 +1072,26 @@ private fun SessionErrorPage(message: String, onRetry: () -> Unit, onBack: () ->
         Text(message, color = Muted, textAlign = TextAlign.Center)
         Button(onClick = onRetry, modifier = Modifier.fillMaxWidth()) { Text("Повторить") }
         TextButton(onClick = onBack) { Text("Вернуться на главную") }
+    }
+}
+
+@Composable
+private fun RoleDeniedPage(onBack: () -> Unit) {
+    Column(
+        Modifier.fillMaxSize().padding(28.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Icon(Icons.Default.Person, null, tint = Blue, modifier = Modifier.size(48.dp))
+        Spacer(Modifier.height(16.dp))
+        Text("Доступ запрещён", color = Navy, fontSize = 23.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(8.dp))
+        Text(
+            "Мобильное приложение предназначено только для пользователей и розничных продавцов. Для Dealer и Manufacturer используйте веб-платформу TMDealer.",
+            color = Muted, textAlign = TextAlign.Center
+        )
+        Spacer(Modifier.height(20.dp))
+        Button(onClick = onBack, modifier = Modifier.fillMaxWidth()) { Text("Вернуться на главную") }
     }
 }
 
