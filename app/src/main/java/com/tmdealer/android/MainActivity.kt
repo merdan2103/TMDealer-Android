@@ -501,9 +501,7 @@ private fun TMDealerApp(tokenStore: SecureTokenStore) {
                         language = language,
                         onLanguage = ::setLanguage,
                         onScan = { scanCode = ""; product = null; navigate("seller_scan") },
-                        onHistory = { navigate("history") },
                         onSales = { navigate("sales") },
-                        onStatistics = { navigate("statistics") },
                         onSettings = { navigate("account") },
                         onLogout = {
                             scope.launch { runCatching { api.logout() }; clearSession() }
@@ -954,9 +952,7 @@ private fun RetailSellerDashboard(
     language: String,
     onLanguage: (String) -> Unit,
     onScan: () -> Unit,
-    onHistory: () -> Unit,
     onSales: () -> Unit,
-    onStatistics: () -> Unit,
     onSettings: () -> Unit,
     onLogout: () -> Unit
 ) {
@@ -972,9 +968,7 @@ private fun RetailSellerDashboard(
         Text(tr(language, "Retail Seller workspace"), color = Navy, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold)
         Text(profile?.companyName.orEmpty(), color = Muted)
         DashboardAction(Icons.Default.QrCodeScanner, tr(language, "Register Sale"), "Проверить QR-код и зарегистрировать продажу", onScan)
-        DashboardAction(Icons.Default.History, tr(language, "Scan History"), tr(language, "View your recent activity"), onHistory)
         DashboardAction(Icons.Default.History, "История продаж", "Зарегистрированные продажи этого продавца", onSales)
-        DashboardAction(Icons.Default.BarChart, tr(language, "Statistics"), tr(language, "Review account statistics"), onStatistics)
     }
 }
 
