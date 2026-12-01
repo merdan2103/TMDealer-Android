@@ -202,6 +202,7 @@ private fun TMDealerApp(store: SecureTokenStore) {
                     buyerPhone = buyerPhone,
                     onBuyerPhone = { buyerPhone = it },
                     loading = loading,
+                    onCameraScan = { page = Page.SCAN },
                     onScan = {
                         runRequest {
                             val response = api.scan(ScanRequest(productCode.trim()))
@@ -224,7 +225,9 @@ private fun TMDealerApp(store: SecureTokenStore) {
                         }
                     },
                     onBuyerMode = {
-                        runRequest { try { api.logout() } finally { clearSession() } }
+                        runRequest {
+                            try { api.selectProfile(SelectProfileRequest(0L)) } finally { activeProfile = null; page = Page.DASHBOARD }
+                        }
                     }
                 )
                 Page.SCAN -> ScanScreen(
