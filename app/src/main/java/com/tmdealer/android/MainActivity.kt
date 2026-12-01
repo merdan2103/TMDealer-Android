@@ -7,6 +7,8 @@ import androidx.activity.compose.setContent
 import androidx.core.view.WindowCompat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -244,7 +246,7 @@ private fun TMDealerApp(store: SecureTokenStore) {
                     onScan = { productCode = ""; product = null; page = Page.SCAN },
                     onSeller = { profile ->
                         runRequest {
-                            val response = api.selectProfile(SelectProfileRequest(profile.id))
+                            val response = api.selectProfile(SelectProfileRequest(profileId = profile.id))
                             if (!response.isSuccessful || response.body()?.success != true) throw IllegalStateException(response.body()?.message ?: "Не удалось выбрать профиль")
                             activeProfile = profile
                             page = Page.SELLER
