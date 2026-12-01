@@ -40,6 +40,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
+import coil.compose.AsyncImage
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.tmdealer.android.data.*
@@ -285,11 +286,23 @@ private fun TMDealerApp(tokenStore: SecureTokenStore) {
                 )
             }.getOrNull()
         }
-        // Android has no profile switching: approved Retail Seller is selected automatically.
-        activeProfile = profiles.firstOrNull {
+        // No profile switcher in Android. Bind the only mobile business role
+        // (approved Retail Seller) to this API token automatically.
+        val sellerProfile = profiles.firstOrNull {
             it.profileType.equals("retail_seller", ignoreCase = true) &&
                 it.status.equals("approved", ignoreCase = true)
         }
+        if (sellerProfile != null) {
+            val currentId = body.get("active_profile_id")?.takeUnless { it.isJsonNull }?.asLong
+            if (currentId != sellerProfile.id) {
+                val selected = api.selectProfile(ProfileSelectRequest(sellerProfile.id))
+                val selectedBody = selected.body()
+                if (!selected.isSuccessful || selectedBody?.get("success")?.asBoolean != true) {
+                    throw IllegalStateException(selected.failureMessage("Не удалось активировать профиль розничного продавца"))
+                }
+            }
+        }
+        activeProfile = sellerProfile
     }
     fun clearSession() {
         ApiClient.accessToken = null
@@ -485,7 +498,7 @@ private fun TMDealerApp(tokenStore: SecureTokenStore) {
                         onBack = ::goBack,
                         onFound = { found ->
                             product = found
-                            if (page == "seller_scan") page = "seller_result" else page = "product"
+                            page = "product"
                         },
                         onError = { globalError = it }
                     )
@@ -493,7 +506,28 @@ private fun TMDealerApp(tokenStore: SecureTokenStore) {
                         language = language,
                         product = product,
                         loading = busy,
+                        sellerMode = activeProfile?.profileType == "retail_seller",
+                        buyerConsent = buyerConsent,
+                        onConsent = { buyerConsent = it },
                         onBack = ::goBack,
+                        onSell = { buyerNameValue, buyerPhoneValue ->
+                            val code = product?.str("code_value") ?: ""
+                            scope.launch {
+                                busy = true
+                                try {
+                                    val request = SellRequest(
+                                        code = code,
+                                        buyer_name = if (buyerConsent) buyerNameValue.takeIf { it.isNotBlank() } else null,
+                                        buyer_phone = if (buyerConsent) buyerPhoneValue.takeIf { it.isNotBlank() } else null
+                                    )
+                                    val response = api.registerSale(request)
+                                    if (!response.isSuccessful || response.body()?.success != true) throw IllegalStateException(response.failureMessage("Не удалось зарегистрировать продажу"))
+                                    globalError = response.body()?.message ?: "Продажа зарегистрирована"
+                                    page = "seller"
+                                } catch (e: Exception) { globalError = e.message ?: "Ошибка регистрации продажи" }
+                                finally { busy = false }
+                            }
+                        },
                         onPurchase = {
                             val code = product?.str("code_value") ?: ""
                             scope.launch {
@@ -909,7 +943,33 @@ private fun ScanPage(
 ) {
     var code by remember { mutableStateOf(startCode) }
     var busy by remember { mutableStateOf(false) }
+    var lastSubmittedCode by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
+    fun submitCode(raw: String) {
+        if (busy) return
+        val normalized = runCatching { normalizeQrPayload(raw) }.getOrElse {
+            onError(it.message ?: "Некорректный QR-код")
+            return
+        }
+        if (normalized.isBlank() || normalized == lastSubmittedCode) return
+        lastSubmittedCode = normalized
+        code = raw
+        busy = true
+        scope.launch {
+            try {
+                val response = api.scan(ScanRequest(normalized))
+                val body = response.body()
+                if (!response.isSuccessful || body?.get("success")?.asBoolean != true || body.get("found")?.asBoolean != true) {
+                    throw IllegalStateException(response.failureMessage("Товар не найден"))
+                }
+                val item = body.getAsJsonObject("product") ?: throw IllegalStateException("Сервер не вернул сведения о товаре")
+                onFound(item)
+            } catch (e: Exception) {
+                lastSubmittedCode = ""
+                onError(e.message ?: "Ошибка проверки товара")
+            } finally { busy = false }
+        }
+    }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = "Back") }
@@ -917,27 +977,11 @@ private fun ScanPage(
         }
         Text(tr(language, "Point your camera at a TMDealer product QR code."), color = Muted)
         QrCameraScanner(Modifier.fillMaxWidth(), onCodeDetected = { value ->
-            code = value
+            if (!busy) submitCode(value)
         })
         OutlinedTextField(code, { code = it }, modifier = Modifier.fillMaxWidth(), label = { Text(tr(language, "QR code")) }, singleLine = true)
         Button(
-            onClick = {
-                if (code.isBlank()) return@Button
-                busy = true
-                scope.launch {
-                    try {
-                        val normalizedCode = normalizeQrPayload(code)
-                        val response = api.scan(ScanRequest(normalizedCode))
-                        val body = response.body()
-                        if (!response.isSuccessful || body?.get("success")?.asBoolean != true || body.get("found")?.asBoolean != true) {
-                            throw IllegalStateException(response.failureMessage("Товар не найден"))
-                        }
-                        val item = body.getAsJsonObject("product") ?: throw IllegalStateException("Сервер не вернул сведения о товаре")
-                        onFound(item)
-                    } catch (e: Exception) { onError(e.message ?: "Ошибка проверки товара") }
-                    finally { busy = false }
-                }
-            },
+            onClick = { submitCode(code) },
             modifier = Modifier.fillMaxWidth().height(52.dp),
             enabled = !busy && code.isNotBlank()
         ) {
@@ -952,15 +996,31 @@ private fun ProductPage(
     language: String,
     product: JsonObject?,
     loading: Boolean,
+    sellerMode: Boolean,
+    buyerConsent: Boolean,
+    onConsent: (Boolean) -> Unit,
     onBack: () -> Unit,
+    onSell: (String, String) -> Unit,
     onPurchase: () -> Unit
 ) {
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    var buyerName by remember { mutableStateOf("") }
+    var buyerPhone by remember { mutableStateOf("") }
+    val imageUrl = product?.str("primary_image_url")
+        ?: product?.getAsJsonArray("image_urls")?.firstOrNull()?.let { runCatching { it.asString }.getOrNull() }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(13.dp)) {
         IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = "Back") }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Default.CheckCircle, null, tint = Teal, modifier = Modifier.size(27.dp))
             Spacer(Modifier.width(9.dp))
             Text(tr(language, "Product verified"), color = Teal, fontWeight = FontWeight.Bold)
+        }
+        if (!imageUrl.isNullOrBlank()) {
+            AsyncImage(
+                model = imageUrl,
+                contentDescription = product?.str("product_name") ?: "Product image",
+                modifier = Modifier.fillMaxWidth().heightIn(min = 180.dp, max = 340.dp),
+                contentScale = ContentScale.Fit
+            )
         }
         Text(product?.str("product_name") ?: "Товар", color = Navy, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold)
         ProductInfoField(tr(language, "Manufacturer"), product?.str("manufacturer_name"))
@@ -973,6 +1033,20 @@ private fun ProductPage(
         val isPurchased = product?.get("is_purchased")?.asBoolean == true
         if (isSold) {
             Text(if (isPurchased) "Покупка уже подтверждена этим аккаунтом." else "Этот QR-код уже использован.", color = Muted)
+        } else if (sellerMode) {
+            Text(tr(language, "Register a sale"), color = Navy, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(checked = buyerConsent, onCheckedChange = onConsent)
+                Text(tr(language, "Buyer agrees to share contact details"), color = Navy, fontSize = 13.sp)
+            }
+            if (buyerConsent) {
+                OutlinedTextField(buyerName, { buyerName = it }, modifier = Modifier.fillMaxWidth(), label = { Text(tr(language, "Buyer name (optional)")) }, singleLine = true)
+                OutlinedTextField(buyerPhone, { buyerPhone = it }, modifier = Modifier.fillMaxWidth(), label = { Text(tr(language, "Buyer phone (optional)")) }, singleLine = true)
+            }
+            Button(onClick = { onSell(buyerName, buyerPhone) }, enabled = !loading, modifier = Modifier.fillMaxWidth().height(52.dp)) {
+                if (loading) CircularProgressIndicator(Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
+                else Text(tr(language, "Register Sale"))
+            }
         } else {
             Button(onClick = onPurchase, enabled = !loading, modifier = Modifier.fillMaxWidth().height(52.dp)) {
                 if (loading) CircularProgressIndicator(Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
