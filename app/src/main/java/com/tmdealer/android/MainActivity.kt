@@ -516,6 +516,7 @@ private fun TMDealerApp(tokenStore: SecureTokenStore) {
                         onLanguage = ::setLanguage,
                         onScan = { scanCode = ""; product = null; navigate("seller_scan") },
                         onHistory = { navigate("history") },
+                        onSales = { navigate("sales") },
                         onStatistics = { navigate("statistics") },
                         onSettings = { navigate("account") },
                         onLogout = {
@@ -607,6 +608,7 @@ private fun TMDealerApp(tokenStore: SecureTokenStore) {
                         language = language,
                         api = api,
                         purchasesOnly = false,
+                        scanFilter = "all",
                         onBack = ::goBack
                     )
                     "purchases" -> HistoryPage(
@@ -615,7 +617,11 @@ private fun TMDealerApp(tokenStore: SecureTokenStore) {
                         purchasesOnly = true,
                         onBack = ::goBack
                     )
-                    "statistics" -> StatisticsPage(language, api, ::goBack)
+                    "sales" -> SalesHistoryPage(language, api, ::goBack)
+                    "scan_found" -> HistoryPage(language, api, purchasesOnly = false, scanFilter = "found", onBack = ::goBack)
+                    "scan_not_found" -> HistoryPage(language, api, purchasesOnly = false, scanFilter = "not_found", onBack = ::goBack)
+                    "scan_recent" -> HistoryPage(language, api, purchasesOnly = false, scanFilter = "recent", onBack = ::goBack)
+                    "statistics" -> StatisticsPage(language, api, ::goBack) { target -> navigate(target) }
                     "account" -> AccountSettingsPage(language, api, ::goBack) { updated -> user = updated }
                     else -> SessionErrorPage("Экран пока не реализован", onRetry = { page = "dashboard" }, onBack = ::goBack)
                 }
@@ -983,6 +989,7 @@ private fun RetailSellerDashboard(
     onLanguage: (String) -> Unit,
     onScan: () -> Unit,
     onHistory: () -> Unit,
+    onSales: () -> Unit,
     onStatistics: () -> Unit,
     onSettings: () -> Unit,
     onLogout: () -> Unit
@@ -1000,6 +1007,7 @@ private fun RetailSellerDashboard(
         Text(profile?.companyName.orEmpty(), color = Muted)
         DashboardAction(Icons.Default.QrCodeScanner, tr(language, "Register Sale"), "Проверить QR-код и зарегистрировать продажу", onScan)
         DashboardAction(Icons.Default.History, tr(language, "Scan History"), tr(language, "View your recent activity"), onHistory)
+        DashboardAction(Icons.Default.History, "История продаж", "Зарегистрированные продажи этого продавца", onSales)
         DashboardAction(Icons.Default.BarChart, tr(language, "Statistics"), tr(language, "Review account statistics"), onStatistics)
     }
 }
@@ -1188,25 +1196,38 @@ private fun SellerResultPage(
 }
 
 @Composable
-private fun HistoryPage(language: String, api: ApiService, purchasesOnly: Boolean, onBack: () -> Unit) {
+private fun HistoryPage(language: String, api: ApiService, purchasesOnly: Boolean, scanFilter: String = "all", onBack: () -> Unit) {
     var items by remember { mutableStateOf<List<JsonObject>>(emptyList()) }
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(true) }
-    LaunchedEffect(purchasesOnly) {
+    LaunchedEffect(purchasesOnly, scanFilter) {
         try {
-            val response = api.history()
+            val response = api.history(limit = 100, offset = 0)
             val body = response.body()
             if (!response.isSuccessful || body?.get("success")?.asBoolean != true) throw IllegalStateException(response.failureMessage("Не удалось загрузить историю"))
             val rows = body.getAsJsonArray("items") ?: JsonArray()
-            items = rows.mapNotNull { runCatching { it.asJsonObject }.getOrNull() }
-                .filter { !purchasesOnly || (it.get("purchased_at") != null && !it.get("purchased_at").isJsonNull) }
+            val loaded = rows.mapNotNull { runCatching { it.asJsonObject }.getOrNull() }
+            items = when {
+                purchasesOnly -> loaded.filter { it.str("purchased_at") != null }
+                scanFilter == "found" -> loaded.filter { it.str("result") == "found" }
+                scanFilter == "not_found" -> loaded.filter { it.str("result") == "not_found" }
+                else -> loaded
+            }
         } catch (e: Exception) { error = e.message ?: "Ошибка загрузки истории" }
         finally { busy = false }
     }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = "Back") }
-            Text(if (purchasesOnly) tr(language, "My purchases") else tr(language, "Scan History"), color = Navy, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            Text(
+                when {
+                    purchasesOnly -> tr(language, "My purchases")
+                    scanFilter == "found" -> "Найденные товары"
+                    scanFilter == "not_found" -> "Не найденные товары"
+                    scanFilter == "recent" -> "Последние сканирования"
+                    else -> tr(language, "Scan History")
+                }, color = Navy, fontSize = 22.sp, fontWeight = FontWeight.Bold
+            )
         }
         if (busy) CircularProgressIndicator()
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
@@ -1226,7 +1247,52 @@ private fun HistoryPage(language: String, api: ApiService, purchasesOnly: Boolea
 }
 
 @Composable
-private fun StatisticsPage(language: String, api: ApiService, onBack: () -> Unit) {
+private fun SalesHistoryPage(language: String, api: ApiService, onBack: () -> Unit) {
+    var items by remember { mutableStateOf<List<JsonObject>>(emptyList()) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(true) }
+    LaunchedEffect(Unit) {
+        try {
+            val response = api.sales(limit = 100, offset = 0)
+            val body = response.body()
+            if (!response.isSuccessful || body?.get("success")?.asBoolean != true) {
+                throw IllegalStateException(response.failureMessage("Не удалось загрузить историю продаж"))
+            }
+            val rows = body.getAsJsonArray("items") ?: JsonArray()
+            items = rows.mapNotNull { runCatching { it.asJsonObject }.getOrNull() }
+        } catch (e: Exception) {
+            error = e.message ?: "Ошибка загрузки истории продаж"
+        } finally {
+            busy = false
+        }
+    }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = "Back") }
+            Text("История продаж", color = Navy, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        }
+        if (busy) CircularProgressIndicator()
+        error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        if (!busy && error == null && items.isEmpty()) Text("Зарегистрированных продаж пока нет.", color = Muted)
+        items.forEach { item ->
+            Card(colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(16.dp)) {
+                Column(Modifier.fillMaxWidth().padding(15.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Text(item.str("product_name") ?: item.str("code_value") ?: "Товар", color = Navy, fontWeight = FontWeight.Bold)
+                    ProductInfoField(tr(language, "Model"), item.str("model"))
+                    ProductInfoField(tr(language, "Manufacturer"), item.str("manufacturer_name"))
+                    ProductInfoField(tr(language, "Category"), item.str("category_name"))
+                    ProductInfoField("QR-код", item.str("code_value"))
+                    ProductInfoField("Дата продажи", item.str("sold_at"))
+                    ProductInfoField("Покупатель", item.str("buyer_name"))
+                    ProductInfoField("Телефон покупателя", item.str("buyer_phone"))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StatisticsPage(language: String, api: ApiService, onBack: () -> Unit, onMetricClick: (String) -> Unit) {
     var stats by remember { mutableStateOf<JsonObject?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(true) }
@@ -1248,20 +1314,20 @@ private fun StatisticsPage(language: String, api: ApiService, onBack: () -> Unit
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         stats?.let { s ->
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                MetricCard(tr(language, "Total scans"), s.str("total_scans") ?: "0", Modifier.weight(1f))
-                MetricCard(tr(language, "Found"), s.str("found_scans") ?: "0", Modifier.weight(1f))
+                MetricCard(tr(language, "Total scans"), s.str("total_scans") ?: "0", Modifier.weight(1f)) { onMetricClick("history") }
+                MetricCard(tr(language, "Found"), s.str("found_scans") ?: "0", Modifier.weight(1f)) { onMetricClick("scan_found") }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                MetricCard(tr(language, "Not found"), s.str("not_found_scans") ?: "0", Modifier.weight(1f))
-                MetricCard(tr(language, "Last scan"), s.str("last_scanned_at") ?: "—", Modifier.weight(1f))
+                MetricCard(tr(language, "Not found"), s.str("not_found_scans") ?: "0", Modifier.weight(1f)) { onMetricClick("scan_not_found") }
+                MetricCard(tr(language, "Last scan"), s.str("last_scanned_at") ?: "—", Modifier.weight(1f)) { onMetricClick("scan_recent") }
             }
         }
     }
 }
 
 @Composable
-private fun MetricCard(label: String, value: String, modifier: Modifier) {
-    Surface(modifier = modifier, color = Color.White, shape = RoundedCornerShape(16.dp)) {
+private fun MetricCard(label: String, value: String, modifier: Modifier, onClick: () -> Unit) {
+    Surface(onClick = onClick, modifier = modifier, color = Color.White, shape = RoundedCornerShape(16.dp)) {
         Column(Modifier.padding(15.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(label, color = Muted, fontSize = 11.sp)
             Text(value, color = Blue, fontWeight = FontWeight.ExtraBold, fontSize = 17.sp)
