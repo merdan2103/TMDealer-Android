@@ -93,6 +93,9 @@ interface ApiService {
     @POST("api/v1/sell")
     suspend fun registerSale(@Body request: SellRequest): Response<ApiMessage>
 
+    @GET("api/v1/sales")
+    suspend fun sales(@Query("limit") limit: Int = 20, @Query("offset") offset: Int = 0): Response<JsonObject>
+
     @GET("api/v1/history")
     suspend fun history(
         @Query("limit") limit: Int = 20,
