@@ -1,91 +1,111 @@
 package com.tmdealer.android.data
 
-import com.google.gson.annotations.SerializedName
-import retrofit2.Response
+import android.content.Context
+import com.google.gson.JsonObject
+import okhttp3.Interceptor
+import okhttp3.OkHttpClient
+import retrofit2.Retrofit
+import retrofit2.converter.gson.GsonConverterFactory
 import retrofit2.http.Body
 import retrofit2.http.GET
 import retrofit2.http.POST
+import retrofit2.http.Query
+import java.util.concurrent.TimeUnit
 
-data class LoginRequest(val login: String, val password: String, @SerializedName("device_name") val deviceName: String = "TMDealer Android")
+data class ApiMessage(val success: Boolean = false, val message: String? = null)
+data class LoginRequest(val login: String, val password: String, val device_name: String = "TMDealer Android")
+data class LoginResponse(
+    val success: Boolean = false,
+    val message: String? = null,
+    val token_type: String? = null,
+    val access_token: String? = null,
+    val expires_in: Long? = null,
+    val user: JsonObject? = null
+)
 data class RegisterRequest(
-    @SerializedName("full_name") val fullName: String,
+    val full_name: String,
     val username: String,
     val email: String,
     val phone: String?,
     val password: String,
-    @SerializedName("confirm_password") val confirmPassword: String
+    val confirm_password: String
 )
 data class VerifyEmailRequest(val email: String, val code: String)
-data class LoginUser(val id: Long, @SerializedName("full_name") val fullName: String, val username: String, val email: String, val phone: String?, val role: String)
-data class LoginResponse(val success: Boolean, val message: String?, @SerializedName("access_token") val accessToken: String?, val user: LoginUser?)
-data class BasicResponse(val success: Boolean, val message: String?, val email: String?)
-data class ProfileDto(
-    val id: Long,
-    @SerializedName("profile_type") val profileType: String,
-    @SerializedName("company_name") val companyName: String,
-    val status: String,
-    @SerializedName("manufacturer_id") val manufacturerId: Long? = null,
-    @SerializedName("brand_name") val brandName: String? = null
-)
-data class ProfilesResponse(val success: Boolean, val profiles: List<ProfileDto> = emptyList(), @SerializedName("active_profile_id") val activeProfileId: Long? = null)
-data class MeResponse(val success: Boolean, val user: LoginUser?)
-data class SelectProfileRequest(val action: String = "switch", @SerializedName("profile_id") val profileId: Long)
-data class SelectProfileResponse(val success: Boolean, val message: String?, @SerializedName("active_profile") val activeProfile: ProfileDto?)
+data class ResendCodeRequest(val email: String)
 data class ScanRequest(val code: String)
-data class ProductDto(
-    @SerializedName("code_value") val codeValue: String,
-    @SerializedName("code_type") val codeType: String?,
-    @SerializedName("product_id") val productId: Long,
-    @SerializedName("product_name") val productName: String,
-    val model: String?,
-    val description: String?,
-    @SerializedName("country_of_origin") val countryOfOrigin: String?,
-    @SerializedName("manufacturer_name") val manufacturerName: String,
-    @SerializedName("category_name") val categoryName: String,
-    @SerializedName("sold_at") val soldAt: String?,
-    @SerializedName("sold_by_name") val soldByName: String?,
-    @SerializedName("is_sold") val isSold: Boolean,
-    @SerializedName("is_purchased") val isPurchased: Boolean
+data class SellRequest(val code: String, val buyer_name: String? = null, val buyer_phone: String? = null)
+data class AccountActionRequest(
+    val action: String,
+    val full_name: String? = null,
+    val phone: String? = null,
+    val current_password: String? = null,
+    val new_password: String? = null,
+    val confirm_password: String? = null,
+    val new_email: String? = null,
+    val email_code: String? = null
 )
-data class ScanResponse(val success: Boolean, val found: Boolean, val message: String?, val product: ProductDto?)
-data class PurchaseResponse(val success: Boolean, val message: String?, @SerializedName("purchase_id") val purchaseId: Long? = null)
-data class SellRequest(
-    val code: String,
-    @SerializedName("buyer_name") val buyerName: String? = null,
-    @SerializedName("buyer_phone") val buyerPhone: String? = null
-)
+data class ProfileSwitchRequest(val action: String = "switch", val profile_id: Long)
 
 interface ApiService {
-    @GET("auth/me.php")
-    suspend fun me(): Response<MeResponse>
+    @POST("api/v1/auth/login")
+    suspend fun login(@Body request: LoginRequest): LoginResponse
+    @POST("api/v1/auth/register")
+    suspend fun register(@Body request: RegisterRequest): ApiMessage
+    @POST("api/v1/auth/verify-email")
+    suspend fun verifyEmail(@Body request: VerifyEmailRequest): ApiMessage
+    @POST("api/v1/auth/resend-verification")
+    suspend fun resendVerification(@Body request: ResendCodeRequest): ApiMessage
+    @POST("api/v1/auth/forgot-password")
+    suspend fun forgotPassword(@Body request: ResendCodeRequest): ApiMessage
+    @POST("api/v1/auth/logout")
+    suspend fun logout(): ApiMessage
+    @GET("api/v1/auth/me")
+    suspend fun me(): JsonObject
+    @POST("api/v1/scan")
+    suspend fun scan(@Body request: ScanRequest): JsonObject
+    @GET("api/v1/history")
+    suspend fun history(@Query("limit") limit: Int = 20, @Query("offset") offset: Int = 0): JsonObject
+    @GET("api/v1/statistics")
+    suspend fun statistics(): JsonObject
+    @GET("api/v1/account")
+    suspend fun account(): JsonObject
+    @POST("api/v1/account")
+    suspend fun accountAction(@Body request: AccountActionRequest): JsonObject
+    @POST("api/v1/profiles")
+    suspend fun switchProfile(@Body request: ProfileSwitchRequest): JsonObject
+    @POST("api/v1/sell")
+    suspend fun registerSale(@Body request: SellRequest): JsonObject
+}
 
-    @POST("auth/login.php")
-    suspend fun login(@Body request: LoginRequest): Response<LoginResponse>
+object TokenStorage {
+    private const val PREFS = "tmdealer_session"
+    private const val TOKEN = "access_token"
+    fun save(context: Context, token: String) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(TOKEN, token).apply()
+    }
+    fun get(context: Context): String? =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(TOKEN, null)
+    fun clear(context: Context) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(TOKEN).apply()
+    }
+}
 
-    @POST("auth/register.php")
-    suspend fun register(@Body request: RegisterRequest): Response<BasicResponse>
-
-    @POST("auth/verify-email.php")
-    suspend fun verifyEmail(@Body request: VerifyEmailRequest): Response<BasicResponse>
-
-    @POST("auth/resend-verification.php")
-    suspend fun resendVerification(@Body request: Map<String, String>): Response<BasicResponse>
-
-    @POST("auth/logout.php")
-    suspend fun logout(): Response<BasicResponse>
-
-    @GET("profiles.php")
-    suspend fun profiles(): Response<ProfilesResponse>
-
-    @POST("profiles.php")
-    suspend fun selectProfile(@Body request: SelectProfileRequest): Response<SelectProfileResponse>
-
-    @POST("scan.php")
-    suspend fun scan(@Body request: ScanRequest): Response<ScanResponse>
-
-    @POST("purchase.php")
-    suspend fun confirmPurchase(@Body request: ScanRequest): Response<PurchaseResponse>
-
-    @POST("sell.php")
-    suspend fun registerSale(@Body request: SellRequest): Response<BasicResponse>
+object ApiClient {
+    private const val BASE_URL = "https://tmdealer.nstruebel.com/"
+    fun create(context: Context): ApiService {
+        val client = OkHttpClient.Builder()
+            .connectTimeout(20, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
+            .writeTimeout(30, TimeUnit.SECONDS)
+            .addInterceptor(Interceptor { chain ->
+                val request = chain.request().newBuilder().apply {
+                    TokenStorage.get(context)?.let { header("Authorization", "Bearer $it") }
+                    header("Accept", "application/json")
+                }.build()
+                chain.proceed(request)
+            }).build()
+        return Retrofit.Builder().baseUrl(BASE_URL).client(client)
+            .addConverterFactory(GsonConverterFactory.create()).build()
+            .create(ApiService::class.java)
+    }
 }
