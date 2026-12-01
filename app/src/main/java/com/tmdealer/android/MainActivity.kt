@@ -1,9 +1,12 @@
 package com.tmdealer.android
 
 import android.os.Bundle
+import android.graphics.Color as AndroidColor
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.core.view.WindowCompat
 import androidx.compose.foundation.background
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -19,6 +22,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -27,6 +31,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.tmdealer.android.data.*
 import kotlinx.coroutines.launch
+import org.json.JSONObject
+import retrofit2.Response
 
 private val Navy = Color(0xFF10234B)
 private val Blue = Color(0xFF0866D7)
@@ -37,19 +43,24 @@ private val PageBg = Color(0xFFF5F8FC)
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        window.statusBarColor = AndroidColor.WHITE
+        window.navigationBarColor = AndroidColor.WHITE
+        WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = true
+        WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightNavigationBars = true
         val store = SecureTokenStore(this)
         ApiClient.accessToken = store.read()
         setContent { TMDealerApp(store) }
     }
 }
 
-private enum class Page { HOME, LOGIN, REGISTER, VERIFY, DASHBOARD, SCAN, PRODUCT, SELLER }
+private enum class Page { LOADING, HOME, LOGIN, REGISTER, VERIFY, DASHBOARD, SCAN, PRODUCT, SELLER }
 
 @Composable
 private fun TMDealerApp(store: SecureTokenStore) {
     val scope = rememberCoroutineScope()
     val api = remember { ApiClient.service }
-    var page by remember { mutableStateOf(if (ApiClient.accessToken == null) Page.HOME else Page.DASHBOARD) }
+    var page by remember { mutableStateOf(if (ApiClient.accessToken == null) Page.HOME else Page.LOADING) }
     var loading by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
     var email by remember { mutableStateOf("") }
@@ -88,7 +99,38 @@ private fun TMDealerApp(store: SecureTokenStore) {
         page = Page.HOME
     }
 
+
+    LaunchedEffect(Unit) {
+        if (ApiClient.accessToken != null) {
+            try {
+                val meResponse = api.me()
+                val restoredUser = meResponse.body()?.user
+                if (!meResponse.isSuccessful || meResponse.body()?.success != true || restoredUser == null) {
+                    throw IllegalStateException(meResponse.failureMessage("Сессия истекла"))
+                }
+                user = restoredUser
+                val profileResponse = api.profiles()
+                val profileBody = profileResponse.body()
+                if (!profileResponse.isSuccessful || profileBody?.success != true) {
+                    throw IllegalStateException(profileResponse.failureMessage("Не удалось загрузить профили"))
+                }
+                profiles = profileBody.profiles
+                activeProfile = profiles.firstOrNull { it.id == profileBody.activeProfileId && it.status == "approved" }
+                page = if (activeProfile?.profileType == "retail_seller") Page.SELLER else Page.DASHBOARD
+            } catch (e: Exception) {
+                ApiClient.accessToken = null
+                store.clear()
+                user = null
+                profiles = emptyList()
+                activeProfile = null
+                page = Page.HOME
+                message = e.message ?: "Не удалось восстановить сессию"
+            }
+        }
+    }
+
     MaterialTheme(
+        shapes = Shapes(small = RoundedCornerShape(12.dp), medium = RoundedCornerShape(16.dp), large = RoundedCornerShape(24.dp)),
         colorScheme = lightColorScheme(
             primary = Blue,
             secondary = Green,
@@ -99,8 +141,9 @@ private fun TMDealerApp(store: SecureTokenStore) {
             onSurface = Navy
         )
     ) {
-        Surface(modifier = Modifier.fillMaxSize(), color = PageBg) {
+        Surface(modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing), color = PageBg) {
             when (page) {
+                Page.LOADING -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Blue) }
                 Page.HOME -> HomeScreen(
                     onLogin = { page = Page.LOGIN },
                     onRegister = { page = Page.REGISTER }
