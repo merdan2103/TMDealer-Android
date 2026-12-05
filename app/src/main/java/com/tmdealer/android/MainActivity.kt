@@ -141,11 +141,13 @@ private fun tr(language: String, key: String): String {
 }
 
 data class AccountUser(
-    val id: Long,
+    val id: String,
     val fullName: String,
     val username: String,
     val email: String,
-    val role: String
+    val role: String,
+    val phone: String = "",
+    val emailVerified: Boolean = false
 )
 
 data class BusinessProfile(
@@ -155,13 +157,19 @@ data class BusinessProfile(
     val status: String
 )
 
-private fun JsonObject.accountUser(): AccountUser = AccountUser(
-    id = get("id")?.asLong ?: 0L,
-    fullName = get("full_name")?.asString ?: "",
-    username = get("username")?.asString ?: "",
-    email = get("email")?.asString ?: "",
-    role = get("role")?.asString ?: "user"
-)
+private fun JsonObject.accountUser(): AccountUser {
+    val firstName = str("first_name").orEmpty()
+    val lastName = str("last_name").orEmpty()
+    return AccountUser(
+        id = str("id").orEmpty(),
+        fullName = listOf(firstName, lastName).filter { it.isNotBlank() }.joinToString(" "),
+        username = str("email").orEmpty(),
+        email = str("email").orEmpty(),
+        role = str("role") ?: "buyer",
+        phone = str("phone").orEmpty(),
+        emailVerified = get("email_verified")?.asBoolean ?: false
+    )
+}
 
 private fun JsonObject.str(name: String): String? =
     get(name)?.takeUnless { it.isJsonNull }?.let { runCatching { it.asString }.getOrNull() }
@@ -181,7 +189,7 @@ private fun normalizeQrPayload(raw: String): String {
 
     val uri = android.net.Uri.parse(value)
     val host = uri.host?.lowercase()
-    require(host == "tmdealer.nstruebel.com") { "QR-код содержит неизвестную ссылку" }
+    require(host == "tmdealer.fsp.pe") { "QR-код содержит неизвестную ссылку" }
     val segments = uri.pathSegments
     require(segments.size == 2 && segments[0].equals("verify", ignoreCase = true)) {
         "Некорректная ссылка QR-кода TMDealer"
@@ -190,23 +198,30 @@ private fun normalizeQrPayload(raw: String): String {
 }
 
 private fun isMobileAccountRole(role: String): Boolean =
-    role.trim().equals("user", ignoreCase = true) ||
+    role.trim().equals("buyer", ignoreCase = true) ||
         role.trim().equals("retail_seller", ignoreCase = true)
-
-private fun hasNoApprovedWebOnlyProfiles(profiles: List<BusinessProfile>): Boolean =
-    profiles.none {
-        val type = it.profileType.trim()
-        val status = it.status.trim()
-        type in listOf("dealer", "manufacturer") && status in listOf("approved", "suspended")
-    }
 
 private fun <T> Response<T>.failureMessage(fallback: String): String {
     val text = try { errorBody()?.string() } catch (_: Exception) { null }
-    val message = runCatching { text?.let { com.google.gson.JsonParser.parseString(it).asJsonObject.get("message")?.asString } }.getOrNull()
+    val message = runCatching {
+        text?.let {
+            val json = com.google.gson.JsonParser.parseString(it)
+            if (!json.isJsonObject) return@let json.toString()
+            val obj = json.asJsonObject
+            obj.get("detail")?.takeUnless { value -> value.isJsonNull }?.asString
+                ?: obj.get("message")?.takeUnless { value -> value.isJsonNull }?.asString
+                ?: obj.entrySet().firstOrNull()?.value?.let { value ->
+                    if (value.isJsonArray) value.asJsonArray.firstOrNull()?.asString
+                    else if (value.isJsonPrimitive) value.asString else null
+                }
+        }
+    }.getOrNull()
     return message?.takeIf { it.isNotBlank() } ?: "$fallback (HTTP ${code()})"
 }
 
 class MainActivity : ComponentActivity() {
+    private var verificationToken by mutableStateOf<String?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -215,13 +230,30 @@ class MainActivity : ComponentActivity() {
         WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = true
         WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightNavigationBars = true
         val tokenStore = SecureTokenStore(this)
-        ApiClient.accessToken = tokenStore.read()
-        setContent { TMDealerApp(tokenStore) }
+        ApiClient.initialize(tokenStore)
+        verificationToken = intent?.data?.getQueryParameter("verify_email_token")
+        setContent {
+            TMDealerApp(
+                tokenStore = tokenStore,
+                verificationToken = verificationToken,
+                onVerificationConsumed = { verificationToken = null }
+            )
+        }
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        verificationToken = intent.data?.getQueryParameter("verify_email_token")
     }
 }
 
 @Composable
-private fun TMDealerApp(tokenStore: SecureTokenStore) {
+private fun TMDealerApp(
+    tokenStore: SecureTokenStore,
+    verificationToken: String?,
+    onVerificationConsumed: () -> Unit
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val api = remember { ApiClient.service }
@@ -269,44 +301,27 @@ private fun TMDealerApp(tokenStore: SecureTokenStore) {
             .edit().putString("language", value).apply()
     }
     suspend fun loadProfiles() {
-        val response = api.profiles()
-        val body = response.body()
-        if (!response.isSuccessful || body?.get("success")?.asBoolean != true) {
-            throw IllegalStateException(response.failureMessage("Не удалось загрузить бизнес-профили"))
-        }
-        val list = body.getAsJsonArray("profiles") ?: JsonArray()
-        profiles = list.mapNotNull { item ->
-            runCatching {
-                val json = item.asJsonObject
-                BusinessProfile(
-                    id = json.get("id").asLong,
-                    profileType = json.get("profile_type").asString,
-                    companyName = json.get("company_name").asString,
-                    status = json.get("status").asString
-                )
-            }.getOrNull()
-        }
-        // No profile switcher in Android. Bind the only mobile business role
-        // (approved Retail Seller) to this API token automatically.
-        val sellerProfile = profiles.firstOrNull {
-            it.profileType.equals("retail_seller", ignoreCase = true) &&
-                it.status.equals("approved", ignoreCase = true)
-        }
-        if (sellerProfile != null) {
-            val currentId = body.get("active_profile_id")?.takeUnless { it.isJsonNull }?.asLong
-            if (currentId != sellerProfile.id) {
-                val selected = api.selectProfile(ProfileSelectRequest(sellerProfile.id))
-                val selectedBody = selected.body()
-                if (!selected.isSuccessful || selectedBody?.get("success")?.asBoolean != true) {
-                    throw IllegalStateException(selected.failureMessage("Не удалось активировать профиль розничного продавца"))
-                }
+        if (user?.role.equals("retail_seller", ignoreCase = true)) {
+            val response = api.retailSellerProfile()
+            val body = response.body()
+            if (!response.isSuccessful || body == null) {
+                throw IllegalStateException(response.failureMessage("Не удалось загрузить профиль розничного продавца"))
             }
+            val sellerProfile = BusinessProfile(
+                id = 0L,
+                profileType = "retail_seller",
+                companyName = body.str("company_name").orEmpty(),
+                status = "approved"
+            )
+            profiles = listOf(sellerProfile)
+            activeProfile = sellerProfile
+        } else {
+            profiles = emptyList()
+            activeProfile = null
         }
-        activeProfile = sellerProfile
     }
     fun clearSession() {
-        ApiClient.accessToken = null
-        tokenStore.clear()
+        ApiClient.clearTokens()
         user = null
         profiles = emptyList()
         activeProfile = null
@@ -321,19 +336,18 @@ private fun TMDealerApp(tokenStore: SecureTokenStore) {
     ) { goBack() }
 
     LaunchedEffect(Unit) {
-        if (ApiClient.accessToken != null) {
+        if (!ApiClient.accessToken.isNullOrBlank()) {
             try {
                 val response = api.me()
                 val body = response.body()
-                val account = body?.getAsJsonObject("user")
-                if (!response.isSuccessful || body?.get("success")?.asBoolean != true || account == null) {
+                if (!response.isSuccessful || body == null) {
                     if (response.code() == 401 || response.code() == 403) {
                         clearSession()
                         return@LaunchedEffect
                     }
                     throw IllegalStateException(response.failureMessage("Не удалось восстановить сессию"))
                 }
-                val restored = account.accountUser()
+                val restored = body.accountUser()
                 if (!isMobileAccountRole(restored.role)) {
                     clearSession()
                     page = "role_denied"
@@ -341,16 +355,31 @@ private fun TMDealerApp(tokenStore: SecureTokenStore) {
                 }
                 user = restored
                 loadProfiles()
-                if (!hasNoApprovedWebOnlyProfiles(profiles)) {
-                    clearSession()
-                    page = "role_denied"
-                    return@LaunchedEffect
-                }
-                page = if (activeProfile?.profileType == "retail_seller") "seller" else "dashboard"
+                page = if (restored.role.equals("retail_seller", ignoreCase = true)) "seller" else "dashboard"
             } catch (e: Exception) {
                 globalError = e.message ?: "Нет соединения с сервером"
                 page = "session_error"
             }
+        }
+    }
+
+    LaunchedEffect(verificationToken) {
+        val token = verificationToken?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
+        try {
+            val response = api.verifyEmail(token)
+            val body = response.body()
+            if (!response.isSuccessful || body == null) {
+                throw IllegalStateException(response.failureMessage("Не удалось подтвердить Email"))
+            }
+            pendingEmail = ""
+            globalError = body.str("detail") ?: "Email успешно подтверждён. Теперь можно войти."
+            page = "login"
+            backStack.clear()
+        } catch (e: Exception) {
+            globalError = e.message ?: "Ошибка подтверждения Email"
+            page = "verify"
+        } finally {
+            onVerificationConsumed()
         }
     }
 
