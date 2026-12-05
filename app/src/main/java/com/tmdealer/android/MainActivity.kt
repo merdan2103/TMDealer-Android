@@ -967,13 +967,14 @@ private fun ScanPage(
     startCode: String,
     sellerMode: Boolean,
     onBack: () -> Unit,
-    onFound: (JsonObject) -> Unit,
+    onFound: (JsonObject, String) -> Unit,
     onError: (String) -> Unit
 ) {
     var code by remember { mutableStateOf(startCode) }
     var busy by remember { mutableStateOf(false) }
     var lastSubmittedCode by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
+
     fun submitCode(raw: String) {
         if (busy) return
         val normalized = runCatching { normalizeQrPayload(raw) }.getOrElse {
@@ -981,25 +982,34 @@ private fun ScanPage(
             return
         }
         if (normalized.isBlank() || normalized == lastSubmittedCode) return
+
         lastSubmittedCode = normalized
         code = raw
         busy = true
         scope.launch {
             try {
-                val response = api.scan(ScanRequest(normalized))
+                val response = api.scan(normalized)
                 val body = response.body()
-                if (!response.isSuccessful || body?.get("success")?.asBoolean != true || body.get("found")?.asBoolean != true) {
-                    throw IllegalStateException(response.failureMessage("Товар не найден"))
+                if (!response.isSuccessful || body?.get("authentic")?.asBoolean != true) {
+                    throw IllegalStateException(response.failureMessage("Товар не найден или QR-код недействителен"))
                 }
-                val item = body.getAsJsonObject("product") ?: throw IllegalStateException("Сервер не вернул сведения о товаре")
-                onFound(item)
+                if (body.getAsJsonObject("product") == null) {
+                    throw IllegalStateException("Сервер не вернул подробные сведения о товаре")
+                }
+                onFound(body, normalized)
             } catch (e: Exception) {
                 lastSubmittedCode = ""
                 onError(e.message ?: "Ошибка проверки товара")
-            } finally { busy = false }
+            } finally {
+                busy = false
+            }
         }
     }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = "Back") }
             Text(tr(language, "Scan Product QR"), color = Navy, fontSize = 22.sp, fontWeight = FontWeight.Bold)
@@ -1008,19 +1018,22 @@ private fun ScanPage(
         QrCameraScanner(Modifier.fillMaxWidth(), onCodeDetected = { value ->
             if (!busy) submitCode(value)
         })
-        OutlinedTextField(code, { code = it }, modifier = Modifier.fillMaxWidth(), label = { Text(tr(language, "QR code")) }, singleLine = true)
-        // Buyer QR scans are submitted automatically by QrCameraScanner.
-        // Keep manual submission only for Retail Seller as a fallback.
-        if (sellerMode) {
-            Button(
-                onClick = { submitCode(code) },
-                modifier = Modifier.fillMaxWidth().height(52.dp),
-                enabled = !busy && code.isNotBlank()
-            ) {
-                if (busy) CircularProgressIndicator(Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
-                else Text(tr(language, "Register Sale"))
-            }
+        OutlinedTextField(
+            value = code,
+            onValueChange = { code = it },
+            modifier = Modifier.fillMaxWidth(),
+            label = { Text(tr(language, "QR code")) },
+            singleLine = true
+        )
+        Button(
+            onClick = { submitCode(code) },
+            modifier = Modifier.fillMaxWidth().height(52.dp),
+            enabled = !busy && code.isNotBlank()
+        ) {
+            if (busy) CircularProgressIndicator(Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
+            else Text(if (sellerMode) tr(language, "Register Sale") else tr(language, "Verify a product"))
         }
+        if (busy) CircularProgressIndicator(Modifier.align(Alignment.CenterHorizontally))
     }
 }
 
@@ -1028,20 +1041,28 @@ private fun ScanPage(
 private fun ProductPage(
     language: String,
     product: JsonObject?,
+    qrToken: String,
     loading: Boolean,
     message: String?,
     sellerMode: Boolean,
-    buyerConsent: Boolean,
-    onConsent: (Boolean) -> Unit,
     onBack: () -> Unit,
-    onSell: (String, String) -> Unit,
+    onSell: (String, String, String, Boolean) -> Unit,
     onPurchase: () -> Unit
 ) {
+    var saleType by remember { mutableStateOf("anonymous") }
+    var buyerConsent by remember { mutableStateOf(false) }
     var buyerName by remember { mutableStateOf("") }
     var buyerPhone by remember { mutableStateOf("") }
-    val imageUrl = product?.str("primary_image_url")
-        ?: product?.getAsJsonArray("image_urls")?.firstOrNull()?.let { runCatching { it.asString }.getOrNull() }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(13.dp)) {
+
+    val details = product?.getAsJsonObject("product")
+    val sale = product?.getAsJsonObject("sale")
+    val canClaim = product?.get("can_claim")?.asBoolean == true
+    val imageUrl = details?.str("image")
+
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(13.dp)
+    ) {
         IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = "Back") }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Default.CheckCircle, null, tint = Teal, modifier = Modifier.size(27.dp))
@@ -1051,44 +1072,112 @@ private fun ProductPage(
         if (!imageUrl.isNullOrBlank()) {
             AsyncImage(
                 model = imageUrl,
-                contentDescription = product?.str("product_name") ?: "Product image",
+                contentDescription = details?.str("name") ?: "Product image",
                 modifier = Modifier.fillMaxWidth().heightIn(min = 180.dp, max = 340.dp),
                 contentScale = ContentScale.Fit
             )
         }
-        Text(product?.str("product_name") ?: "Товар", color = Navy, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold)
-        message?.let { Text(it, color = if (it.contains("ошиб", ignoreCase = true) || it.contains("не удалось", ignoreCase = true)) MaterialTheme.colorScheme.error else Teal) }
-        ProductInfoField(tr(language, "Manufacturer"), product?.str("manufacturer_name"))
-        ProductInfoField(tr(language, "Category"), product?.str("category_name"))
-        ProductInfoField(tr(language, "Model"), product?.str("model"))
-        ProductInfoField(tr(language, "Country of origin"), product?.str("country_of_origin"))
-        ProductInfoField(tr(language, "Description"), product?.str("description"))
-        ProductInfoField(tr(language, "QR code"), product?.str("code_value"))
-        val isSold = product?.get("is_sold")?.asBoolean == true
-        val isPurchased = product?.get("is_purchased")?.asBoolean == true
-        if (isSold) {
-            Text(if (isPurchased) "Покупка уже подтверждена этим аккаунтом." else "Этот QR-код уже использован.", color = Muted)
-        } else if (sellerMode) {
-            Text(tr(language, "Register a sale"), color = Navy, fontSize = 19.sp, fontWeight = FontWeight.Bold)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(checked = buyerConsent, onCheckedChange = onConsent)
-                Text(tr(language, "Buyer agrees to share contact details"), color = Navy, fontSize = 13.sp)
-            }
-            if (buyerConsent) {
-                OutlinedTextField(buyerName, { buyerName = it }, modifier = Modifier.fillMaxWidth(), label = { Text(tr(language, "Buyer name (optional)")) }, singleLine = true)
-                OutlinedTextField(buyerPhone, { buyerPhone = it }, modifier = Modifier.fillMaxWidth(), label = { Text(tr(language, "Buyer phone (optional)")) }, singleLine = true)
-            }
-            Button(onClick = { onSell(buyerName, buyerPhone) }, enabled = !loading, modifier = Modifier.fillMaxWidth().height(52.dp)) {
-                if (loading) CircularProgressIndicator(Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
-                else Text(tr(language, "Register Sale"))
+        Text(details?.str("name") ?: "Товар", color = Navy, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold)
+        message?.let {
+            Text(
+                it,
+                color = if (it.contains("ошиб", ignoreCase = true) || it.contains("не удалось", ignoreCase = true)) MaterialTheme.colorScheme.error else Teal
+            )
+        }
+        ProductInfoField(tr(language, "Manufacturer"), details?.str("manufacturer"))
+        ProductInfoField(tr(language, "Category"), details?.str("category"))
+        ProductInfoField("Бренд", details?.str("brand"))
+        ProductInfoField(tr(language, "Model"), details?.str("model"))
+        ProductInfoField(tr(language, "Description"), details?.str("description"))
+        ProductInfoField(tr(language, "QR code"), qrToken)
+
+        if (sellerMode) {
+            if (sale != null) {
+                val status = sale.str("status").orEmpty()
+                Text(
+                    if (status == "pending") "Продажа зарегистрирована и ожидает подтверждения покупателем."
+                    else "Этот товар уже зарегистрирован как проданный.",
+                    color = Muted,
+                    fontWeight = FontWeight.Medium
+                )
+            } else {
+                Text(tr(language, "Register a sale"), color = Navy, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                Text("Выберите тип регистрации продажи:", color = Muted, fontSize = 13.sp)
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    RadioButton(selected = saleType == "anonymous", onClick = { saleType = "anonymous" })
+                    Text("Анонимная продажа", color = Navy, fontSize = 13.sp)
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    RadioButton(selected = saleType == "registered_buyer", onClick = { saleType = "registered_buyer" })
+                    Text("Покупатель подтвердит покупку в своём аккаунте", color = Navy, fontSize = 13.sp)
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    RadioButton(selected = saleType == "personal_data", onClick = { saleType = "personal_data" })
+                    Text("Сохранить данные покупателя с его согласия", color = Navy, fontSize = 13.sp)
+                }
+
+                if (saleType == "personal_data") {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = buyerConsent, onCheckedChange = { buyerConsent = it })
+                        Text(tr(language, "Buyer agrees to share contact details"), color = Navy, fontSize = 13.sp)
+                    }
+                    if (buyerConsent) {
+                        OutlinedTextField(
+                            buyerName,
+                            { buyerName = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text(tr(language, "Buyer name (optional)")) },
+                            singleLine = true
+                        )
+                        OutlinedTextField(
+                            buyerPhone,
+                            { buyerPhone = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text(tr(language, "Buyer phone (optional)")) },
+                            singleLine = true
+                        )
+                    }
+                }
+
+                val personalDataReady = saleType != "personal_data" ||
+                    (buyerConsent && buyerName.isNotBlank() && buyerPhone.isNotBlank())
+                Button(
+                    onClick = { onSell(saleType, buyerName, buyerPhone, buyerConsent) },
+                    enabled = !loading && personalDataReady,
+                    modifier = Modifier.fillMaxWidth().height(52.dp)
+                ) {
+                    if (loading) CircularProgressIndicator(Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
+                    else Text(tr(language, "Register Sale"))
+                }
             }
         } else {
-            Button(onClick = onPurchase, enabled = !loading, modifier = Modifier.fillMaxWidth().height(52.dp)) {
-                if (loading) CircularProgressIndicator(Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
-                else Text(tr(language, "I bought this product"))
+            if (canClaim) {
+                Text("Продавец зарегистрировал продажу. Подтвердите покупку, чтобы связать товар с вашим аккаунтом.", color = Muted)
+                Button(
+                    onClick = onPurchase,
+                    enabled = !loading,
+                    modifier = Modifier.fillMaxWidth().height(52.dp)
+                ) {
+                    if (loading) CircularProgressIndicator(Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
+                    else Text(tr(language, "I bought this product"))
+                }
+            } else if (sale != null) {
+                Text(
+                    if (sale.str("status") == "completed") "Продажа уже завершена. Повторное подтверждение невозможно."
+                    else "Эта продажа не ожидает подтверждения вашим аккаунтом.",
+                    color = Muted
+                )
+            } else {
+                Text("Продавец ещё не зарегистрировал продажу этого товара. Подтвердить покупку пока нельзя.", color = Muted)
             }
         }
-        Text("Регистрация кода в системе сама по себе не гарантирует физическую подлинность товара.", color = Muted, fontSize = 12.sp)
+
+        Text(
+            "Наличие QR-кода подтверждает регистрацию кода в TMDealer, но само по себе не доказывает физическую подлинность товара.",
+            color = Muted,
+            fontSize = 12.sp
+        )
     }
 }
 
