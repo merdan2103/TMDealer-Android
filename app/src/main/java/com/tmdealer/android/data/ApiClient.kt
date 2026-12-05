@@ -139,4 +139,18 @@ object ApiClient {
             .build()
             .create(ApiService::class.java)
     }
+
+    val publicService: ApiService by lazy {
+        val publicClient = OkHttpClient.Builder()
+            .connectTimeout(20, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
+            .writeTimeout(30, TimeUnit.SECONDS)
+            .build()
+        Retrofit.Builder()
+            .baseUrl(BuildConfig.API_BASE_URL)
+            .client(publicClient)
+            .addConverterFactory(GsonConverterFactory.create(Gson()))
+            .build()
+            .create(ApiService::class.java)
+    }
 }
