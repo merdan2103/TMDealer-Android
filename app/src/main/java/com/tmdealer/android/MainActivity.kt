@@ -504,6 +504,21 @@ private fun TMDealerApp(
                             globalError = null
                         }
                     )
+                    "checking" -> Column(
+                        Modifier.fillMaxSize().padding(28.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        CircularProgressIndicator(color = Blue)
+                        Spacer(Modifier.height(18.dp))
+                        Text(
+                            "Восстанавливаем сессию TMDealer...",
+                            color = Navy,
+                            textAlign = TextAlign.Center,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
                     "session_error" -> SessionErrorPage(globalError ?: "Не удалось связаться с сервером", onRetry = { page = "checking" }, onBack = ::clearSession)
                     "role_denied" -> RoleDeniedPage(onBack = ::clearSession)
                     "dashboard" -> UserDashboard(
