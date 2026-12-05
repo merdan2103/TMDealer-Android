@@ -411,58 +411,43 @@ private fun TMDealerApp(
                         language = language,
                         onBack = ::goBack,
                         onRegister = { navigate("register") },
-                        onForgotPassword = { email, setBusy, setError, setSuccess ->
-                            setBusy(true)
-                            scope.launch {
-                                try {
-                                    val response = api.forgotPassword(ResendCodeRequest(email.trim()))
-                                    val body = response.body()
-                                    if (!response.isSuccessful || body?.success != true) {
-                                        throw IllegalStateException(response.failureMessage("Не удалось отправить ссылку для сброса пароля"))
-                                    }
-                                    setSuccess(tr(language, "Password reset email sent"))
-                                } catch (e: Exception) {
-                                    setError(e.message ?: "Не удалось отправить ссылку для сброса пароля")
-                                } finally {
-                                    setBusy(false)
-                                }
-                            }
-                        },
-                        onSubmit = { login, password, setError, setBusy ->
-                            if (login.isBlank() || password.isBlank()) {
-                                setError("Введите email/имя пользователя и пароль.")
+                        onSubmit = { email, password, setError, setBusy ->
+                            if (email.isBlank() || password.isBlank()) {
+                                setError("Введите Email и пароль.")
                             } else {
                                 setBusy(true)
                                 scope.launch {
                                     try {
-                                        val response = api.login(LoginRequest(login.trim(), password))
-                                        val body = response.body()
-                                        if (!response.isSuccessful) throw IllegalStateException(response.failureMessage("Ошибка авторизации"))
-                                        if (body?.success != true || body.access_token.isNullOrBlank() || body.user == null) {
-                                            throw IllegalStateException(body?.message ?: "Сервер не вернул токен авторизации")
+                                        val response = api.login(LoginRequest(email.trim(), password))
+                                        val tokens = response.body()
+                                        if (!response.isSuccessful || tokens?.access.isNullOrBlank() || tokens?.refresh.isNullOrBlank()) {
+                                            throw IllegalStateException(response.failureMessage("Ошибка авторизации"))
                                         }
-                                        val account = body.user.accountUser()
+
+                                        ApiClient.saveTokens(tokens.access!!, tokens.refresh!!)
+                                        val meResponse = api.me()
+                                        val accountJson = meResponse.body()
+                                        if (!meResponse.isSuccessful || accountJson == null) {
+                                            ApiClient.clearTokens()
+                                            throw IllegalStateException(meResponse.failureMessage("Не удалось загрузить аккаунт"))
+                                        }
+
+                                        val account = accountJson.accountUser()
                                         if (!isMobileAccountRole(account.role)) {
                                             clearSession()
                                             page = "role_denied"
                                             return@launch
                                         }
-                                        // The profile list is part of the authorization decision:
-                                        // fail closed if it cannot be loaded or contains a Dealer/Manufacturer profile.
-                                        ApiClient.accessToken = body.access_token
+
                                         user = account
                                         loadProfiles()
-                                        if (!hasNoApprovedWebOnlyProfiles(profiles)) {
-                                            clearSession()
-                                            page = "role_denied"
-                                            return@launch
-                                        }
-                                        tokenStore.save(body.access_token)
                                         backStack.clear()
-                                        page = if (activeProfile?.profileType == "retail_seller") "seller" else "dashboard"
+                                        page = if (account.role.equals("retail_seller", ignoreCase = true)) "seller" else "dashboard"
                                     } catch (e: Exception) {
                                         setError(e.message ?: "Не удалось выполнить вход")
-                                    } finally { setBusy(false) }
+                                    } finally {
+                                        setBusy(false)
+                                    }
                                 }
                             }
                         }
@@ -470,18 +455,36 @@ private fun TMDealerApp(
                     "register" -> RegisterPage(
                         language = language,
                         onBack = ::goBack,
-                        onSubmit = { fullName, username, email, phone, password, confirm, setBusy, setError ->
+                        onSubmit = { fullName, email, phone, password, confirm, setBusy, setError ->
                             setBusy(true)
                             scope.launch {
                                 try {
-                                    if (password.length < 12) throw IllegalArgumentException("Пароль должен содержать не менее 12 символов")
-                                    if (password != confirm) throw IllegalArgumentException("Пароли не совпадают")
-                                    val response = api.register(RegisterRequest(fullName.trim(), username.trim(), email.trim(), phone.trim().ifBlank { null }, password, confirm))
-                                    if (!response.isSuccessful || response.body()?.success != true) throw IllegalStateException(response.failureMessage("Не удалось зарегистрировать аккаунт"))
+                                    if (fullName.isBlank()) throw IllegalArgumentException("Введите полное имя.")
+                                    if (!android.util.Patterns.EMAIL_ADDRESS.matcher(email.trim()).matches()) {
+                                        throw IllegalArgumentException("Введите корректный Email.")
+                                    }
+                                    if (password.length < 12) throw IllegalArgumentException("Пароль должен содержать не менее 12 символов.")
+                                    if (password != confirm) throw IllegalArgumentException("Пароли не совпадают.")
+
+                                    val nameParts = fullName.trim().split(Regex("\\s+"), limit = 2)
+                                    val request = BuyerRegistrationRequest(
+                                        email = email.trim(),
+                                        password = password,
+                                        first_name = nameParts.first(),
+                                        last_name = nameParts.getOrNull(1).orEmpty(),
+                                        phone = phone.trim()
+                                    )
+                                    val response = api.register(request)
+                                    if (!response.isSuccessful) {
+                                        throw IllegalStateException(response.failureMessage("Не удалось зарегистрировать аккаунт"))
+                                    }
                                     pendingEmail = email.trim()
                                     navigate("verify")
-                                } catch (e: Exception) { setError(e.message ?: "Ошибка регистрации") }
-                                finally { setBusy(false) }
+                                } catch (e: Exception) {
+                                    setError(e.message ?: "Ошибка регистрации")
+                                } finally {
+                                    setBusy(false)
+                                }
                             }
                         }
                     )
@@ -489,27 +492,10 @@ private fun TMDealerApp(
                         language = language,
                         email = pendingEmail,
                         onBack = ::goBack,
-                        onVerify = { code, setBusy, setError ->
-                            setBusy(true)
-                            scope.launch {
-                                try {
-                                    val response = api.verifyEmail(VerifyEmailRequest(pendingEmail, code))
-                                    if (!response.isSuccessful || response.body()?.success != true) throw IllegalStateException(response.failureMessage("Код неверный или истёк"))
-                                    page = "login"
-                                    backStack.clear()
-                                } catch (e: Exception) { setError(e.message ?: "Ошибка подтверждения email") }
-                                finally { setBusy(false) }
-                            }
-                        },
-                        onResend = { setBusy, setError ->
-                            setBusy(true)
-                            scope.launch {
-                                try {
-                                    val response = api.resendVerification(ResendCodeRequest(pendingEmail))
-                                    if (!response.isSuccessful || response.body()?.success != true) throw IllegalStateException(response.failureMessage("Не удалось отправить код"))
-                                } catch (e: Exception) { setError(e.message ?: "Ошибка отправки кода") }
-                                finally { setBusy(false) }
-                            }
+                        onLogin = {
+                            page = "login"
+                            backStack.clear()
+                            globalError = null
                         }
                     )
                     "session_error" -> SessionErrorPage(globalError ?: "Не удалось связаться с сервером", onRetry = { page = "checking" }, onBack = ::clearSession)
