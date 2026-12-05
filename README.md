@@ -1,25 +1,30 @@
 # TMDealer Android 2.0
 
-New native Android application for the TMDealer platform.
+Native Android client for the current TMDealer platform.
 
-## Scope
-- Buyer / ordinary User experience.
-- Approved Retail Seller profile experience.
-- Manufacturer and Dealer dashboards remain web-only.
-- Product authenticity checks, buyer purchase confirmation, Retail Seller sale registration, account and history workflows.
-- Russian, English and Turkmen localization.
+## Mobile scope
 
-## Technology
-- Kotlin, Jetpack Compose and Material 3
-- Retrofit / OkHttp
-- CameraX and ML Kit QR scanning
-- Android Keystore-backed encrypted token storage
+- Buyer / ordinary user
+- Approved Retail Seller
+- QR product verification
+- Buyer purchase confirmation
+- Retail Seller sale registration
+- Purchase and sale history
+- Account settings
+- Russian, English and Turkmen localization
 
-## Backend
-Production API base URL: `https://tmdealer.nstruebel.com/api/v1/`
+Dealer, Manufacturer and Administrator workflows remain web-only. The Android app must not expose business-profile application, onboarding or switching flows for Dealer or Manufacturer.
 
-The app consumes the existing TMDealer API. It does not modify the server or database.
+## Backend migration
+
+This branch is dedicated to connecting the Android client to the current Django REST backend. Do not use the legacy PHP VPS API contract.
+
+Production API host: `https://tmdealer.fsp.pe/`
+
+The API contract must be verified against the deployed Django backend before enabling each feature. No server/database changes are performed by this Android repository.
 
 ## Build
-Open in Android Studio (JDK 17, Android SDK 35), sync Gradle, then run the `app` configuration.
-GitHub Actions builds a debug APK on pushes and pull requests.
+
+GitHub Actions builds a debug APK on pushes, pull requests and manual workflow dispatch.
+
+The workflow currently builds the existing codebase; API migration and functional verification are tracked separately.
