@@ -405,7 +405,13 @@ private fun TMDealerApp(
                         authenticated = user != null,
                         onLanguageChange = ::setLanguage,
                         onSignIn = { navigate("login") },
-                        onProfile = { navigate("dashboard") }
+                        onProfile = { navigate("dashboard") },
+                        onPublicVerify = { navigate("public_scan") }
+                    )
+                    "public_scan" -> PublicScanPage(
+                        language = language,
+                        api = ApiClient.publicService,
+                        onBack = ::goBack
                     )
                     "login" -> LoginPage(
                         language = language,
@@ -623,7 +629,8 @@ private fun LandingPage(
     authenticated: Boolean,
     onLanguageChange: (String) -> Unit,
     onSignIn: () -> Unit,
-    onProfile: () -> Unit
+    onProfile: () -> Unit,
+    onPublicVerify: () -> Unit
 ) {
     val pageBackground = Brush.verticalGradient(listOf(Color(0xFFE7F0FF), Color(0xFFF8FAFF), Color(0xFFE9FBF5)))
     Column(Modifier.fillMaxSize().background(pageBackground).verticalScroll(rememberScrollState())) {
@@ -675,6 +682,15 @@ private fun LandingPage(
                 Icon(Icons.Default.Verified, null, tint = Teal, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(7.dp))
                 Text(tr(language, "Scan • Verify • Trust").uppercase(), color = Navy, fontWeight = FontWeight.Bold, fontSize = 12.sp, letterSpacing = 1.sp)
+            }
+            OutlinedButton(
+                onClick = onPublicVerify,
+                modifier = Modifier.fillMaxWidth().height(50.dp),
+                shape = RoundedCornerShape(14.dp)
+            ) {
+                Icon(Icons.Default.QrCodeScanner, null)
+                Spacer(Modifier.width(8.dp))
+                Text("Проверить QR-код без входа")
             }
         }
         Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
