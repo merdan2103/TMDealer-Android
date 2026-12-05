@@ -745,43 +745,38 @@ private fun LoginPage(
     language: String,
     onBack: () -> Unit,
     onRegister: () -> Unit,
-    onForgotPassword: (String, (Boolean) -> Unit, (String) -> Unit, (String) -> Unit) -> Unit,
     onSubmit: (String, String, (String) -> Unit, (Boolean) -> Unit) -> Unit
 ) {
-    var login by remember { mutableStateOf("") }
+    var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    var showForgotDialog by remember { mutableStateOf(false) }
-    var resetEmail by remember { mutableStateOf("") }
-    var resetError by remember { mutableStateOf<String?>(null) }
-    var resetSuccess by remember { mutableStateOf<String?>(null) }
-    var resetBusy by remember { mutableStateOf(false) }
+
     AuthFrame(
         title = tr(language, "Welcome back"),
         subtitle = tr(language, "Sign in to your TMDealer account"),
         onBack = onBack
     ) {
-        OutlinedTextField(login, { login = it; error = null }, label = { Text(tr(language, "Email or username")) },
-            modifier = Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(14.dp))
+        OutlinedTextField(
+            value = email,
+            onValueChange = { email = it; error = null },
+            label = { Text("Email") },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+            shape = RoundedCornerShape(14.dp)
+        )
         PasswordInputField(password, { password = it; error = null }, tr(language, "Password"))
-        TextButton(
-            onClick = {
-                resetEmail = login.takeIf { it.contains("@") } ?: ""
-                resetError = null
-                resetSuccess = null
-                showForgotDialog = true
-            },
-            modifier = Modifier.align(Alignment.End),
-            enabled = !busy
-        ) { Text(tr(language, "Forgot password?")) }
+        Text("Сброс пароля пока не поддерживается текущим API мобильного приложения.", color = Muted, fontSize = 12.sp)
         error?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 13.sp) }
         Button(
             onClick = {
-                if (login.isBlank() || password.isBlank()) error = "Введите email/имя пользователя и пароль."
-                else onSubmit(login, password, { error = it }, { busy = it })
+                if (email.isBlank() || password.isBlank()) error = "Введите Email и пароль."
+                else onSubmit(email, password, { error = it }, { busy = it })
             },
-            enabled = !busy, modifier = Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(14.dp)
+            enabled = !busy,
+            modifier = Modifier.fillMaxWidth().height(52.dp),
+            shape = RoundedCornerShape(14.dp)
         ) {
             if (busy) CircularProgressIndicator(Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
             else Text(tr(language, "Sign In"), fontWeight = FontWeight.Bold)
@@ -790,74 +785,45 @@ private fun LoginPage(
             Text(tr(language, "Don't have an account? Create one"))
         }
     }
-    if (showForgotDialog) {
-        AlertDialog(
-            onDismissRequest = { if (!resetBusy) showForgotDialog = false },
-            title = { Text(tr(language, "Forgot password?")) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(tr(language, "Enter your account email. We will send a password reset link if the account is eligible."))
-                    OutlinedTextField(
-                        value = resetEmail,
-                        onValueChange = { resetEmail = it; resetError = null; resetSuccess = null },
-                        label = { Text(tr(language, "Email address")) },
-                        singleLine = true,
-                        enabled = !resetBusy,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    resetError?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 13.sp) }
-                    resetSuccess?.let { Text(it, color = Teal, fontSize = 13.sp) }
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    enabled = !resetBusy && resetSuccess == null,
-                    onClick = {
-                        if (!android.util.Patterns.EMAIL_ADDRESS.matcher(resetEmail.trim()).matches()) {
-                            resetError = tr(language, "Enter a valid email address.")
-                        } else {
-                            onForgotPassword(resetEmail.trim(), { resetBusy = it }, { resetError = it }, { resetSuccess = it })
-                        }
-                    }
-                ) {
-                    if (resetBusy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                    else Text(tr(language, "Send reset link"))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { if (!resetBusy) showForgotDialog = false }) {
-                    Text(tr(language, "Back to sign in"))
-                }
-            }
-        )
-    }
 }
 
 @Composable
 private fun RegisterPage(
     language: String,
     onBack: () -> Unit,
-    onSubmit: (String, String, String, String, String, String, (Boolean) -> Unit, (String) -> Unit) -> Unit
+    onSubmit: (String, String, String, String, String, (Boolean) -> Unit, (String) -> Unit) -> Unit
 ) {
     var fullName by remember { mutableStateOf("") }
-    var username by remember { mutableStateOf("") }
     var email by remember { mutableStateOf("") }
     var phone by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var confirm by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+
     AuthFrame(tr(language, "Create account"), tr(language, "Register your TMDealer account"), onBack) {
-        OutlinedTextField(fullName, { fullName = it }, label = { Text(tr(language, "Full name")) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-        OutlinedTextField(username, { username = it }, label = { Text(tr(language, "Username")) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-        OutlinedTextField(email, { email = it }, label = { Text(tr(language, "Email address")) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-        OutlinedTextField(phone, { phone = it }, label = { Text(tr(language, "Phone number")) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+        OutlinedTextField(fullName, { fullName = it; error = null }, label = { Text(tr(language, "Full name")) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+        OutlinedTextField(
+            email, { email = it; error = null },
+            label = { Text(tr(language, "Email address")) },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email)
+        )
+        OutlinedTextField(
+            phone, { phone = it },
+            label = { Text(tr(language, "Phone number")) },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone)
+        )
         PasswordInputField(password, { password = it }, tr(language, "Password (minimum 12 characters)"))
         PasswordInputField(confirm, { confirm = it }, tr(language, "Confirm password"))
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         Button(
-            onClick = { onSubmit(fullName, username, email, phone, password, confirm, { busy = it }, { error = it }) },
-            enabled = !busy, modifier = Modifier.fillMaxWidth().height(52.dp)
+            onClick = { onSubmit(fullName, email, phone, password, confirm, { busy = it }, { error = it }) },
+            enabled = !busy,
+            modifier = Modifier.fillMaxWidth().height(52.dp)
         ) {
             if (busy) CircularProgressIndicator(Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
             else Text(tr(language, "Create account"))
@@ -870,23 +836,21 @@ private fun VerifyPage(
     language: String,
     email: String,
     onBack: () -> Unit,
-    onVerify: (String, (Boolean) -> Unit, (String) -> Unit) -> Unit,
-    onResend: ((Boolean) -> Unit, (String) -> Unit) -> Unit
+    onLogin: () -> Unit
 ) {
-    var code by remember { mutableStateOf("") }
-    var busy by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
-    AuthFrame(tr(language, "Verify your email"), "Код отправлен на $email", onBack) {
-        OutlinedTextField(code, { code = it.filter(Char::isDigit).take(6); error = null },
-            label = { Text(tr(language, "Verification code")) }, modifier = Modifier.fillMaxWidth(),
-            singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
-        error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        Button(onClick = { onVerify(code, { busy = it }, { error = it }) },
-            enabled = !busy && code.length == 6, modifier = Modifier.fillMaxWidth()) {
-            Text(tr(language, "Verify Email"))
-        }
-        TextButton(onClick = { onResend({ busy = it }, { error = it }) }) {
-            Text(tr(language, "Resend verification code"))
+    AuthFrame(
+        tr(language, "Verify your email"),
+        "Мы отправили письмо на $email. Откройте ссылку подтверждения в письме. После подтверждения вернитесь в приложение.",
+        onBack
+    ) {
+        Icon(Icons.Default.Verified, contentDescription = null, tint = Teal, modifier = Modifier.size(42.dp))
+        Text(
+            "Подтверждение выполняется по персональной ссылке из письма. Шестизначного кода на текущем сервере нет.",
+            color = Muted,
+            fontSize = 13.sp
+        )
+        Button(onClick = onLogin, modifier = Modifier.fillMaxWidth().height(52.dp)) {
+            Text("Перейти ко входу")
         }
     }
 }
