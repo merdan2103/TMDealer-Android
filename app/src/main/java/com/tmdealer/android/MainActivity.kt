@@ -509,7 +509,13 @@ private fun TMDealerApp(
                         onPurchases = { navigate("purchases") },
                         onSettings = { navigate("account") },
                         onLogout = {
-                            scope.launch { runCatching { api.logout() }; clearSession() }
+                            scope.launch {
+                                val refresh = ApiClient.refreshToken
+                                if (!refresh.isNullOrBlank()) {
+                                    runCatching { api.logout(LogoutRequest(refresh)) }
+                                }
+                                clearSession()
+                            }
                         }
                     )
                     "seller" -> RetailSellerDashboard(
@@ -520,7 +526,13 @@ private fun TMDealerApp(
                         onSales = { navigate("sales") },
                         onSettings = { navigate("account") },
                         onLogout = {
-                            scope.launch { runCatching { api.logout() }; clearSession() }
+                            scope.launch {
+                                val refresh = ApiClient.refreshToken
+                                if (!refresh.isNullOrBlank()) {
+                                    runCatching { api.logout(LogoutRequest(refresh)) }
+                                }
+                                clearSession()
+                            }
                         }
                     )
                     "scan", "seller_scan" -> ScanPage(
