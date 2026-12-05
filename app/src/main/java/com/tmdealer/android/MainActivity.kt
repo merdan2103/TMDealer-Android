@@ -526,6 +526,7 @@ private fun TMDealerApp(
                     )
                     "seller" -> RetailSellerDashboard(
                         profile = activeProfile,
+                        api = api,
                         language = language,
                         onLanguage = ::setLanguage,
                         onScan = { scanCode = ""; product = null; navigate("seller_scan") },
@@ -1050,6 +1051,7 @@ private fun UserDashboard(
 @Composable
 private fun RetailSellerDashboard(
     profile: BusinessProfile?,
+    api: ApiService,
     language: String,
     onLanguage: (String) -> Unit,
     onScan: () -> Unit,
@@ -1057,6 +1059,30 @@ private fun RetailSellerDashboard(
     onSettings: () -> Unit,
     onLogout: () -> Unit
 ) {
+    var totalSales by remember { mutableStateOf(0) }
+    var completedSales by remember { mutableStateOf(0) }
+    var pendingSales by remember { mutableStateOf(0) }
+    var statsLoading by remember { mutableStateOf(true) }
+    var statsError by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(Unit) {
+        try {
+            val response = api.sales()
+            val rows = response.body()
+            if (!response.isSuccessful || rows == null) {
+                throw IllegalStateException(response.failureMessage("Не удалось загрузить статистику продаж"))
+            }
+            val sales = rows.mapNotNull { runCatching { it.asJsonObject }.getOrNull() }
+            totalSales = sales.size
+            completedSales = sales.count { it.str("status") == "completed" }
+            pendingSales = sales.count { it.str("status") == "pending" }
+        } catch (e: Exception) {
+            statsError = e.message ?: "Не удалось загрузить статистику"
+        } finally {
+            statsLoading = false
+        }
+    }
+
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(22.dp), verticalArrangement = Arrangement.spacedBy(15.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             BrandLogo()
@@ -1068,8 +1094,38 @@ private fun RetailSellerDashboard(
         }
         Text(tr(language, "Retail Seller workspace"), color = Navy, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold)
         Text(profile?.companyName.orEmpty(), color = Muted)
+        Text("Статистика продаж", color = Navy, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+        if (statsLoading) {
+            CircularProgressIndicator(Modifier.size(22.dp))
+        } else if (statsError != null) {
+            Text(statsError!!, color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
+        } else {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SellerMetricCard("Всего", totalSales.toString(), Modifier.weight(1f))
+                SellerMetricCard("Завершено", completedSales.toString(), Modifier.weight(1f))
+                SellerMetricCard("Ожидает", pendingSales.toString(), Modifier.weight(1f))
+            }
+        }
         DashboardAction(Icons.Default.QrCodeScanner, tr(language, "Register Sale"), "Проверить QR-код и зарегистрировать продажу", onScan)
         DashboardAction(Icons.Default.History, "История продаж", "Зарегистрированные продажи этого продавца", onSales)
+    }
+}
+
+@Composable
+private fun SellerMetricCard(label: String, value: String, modifier: Modifier = Modifier) {
+    Card(
+        modifier = modifier,
+        colors = CardDefaults.cardColors(containerColor = Color.White),
+        shape = RoundedCornerShape(14.dp)
+    ) {
+        Column(
+            Modifier.fillMaxWidth().padding(vertical = 14.dp, horizontal = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text(value, color = Navy, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold)
+            Text(label, color = Muted, fontSize = 11.sp, textAlign = TextAlign.Center)
+        }
     }
 }
 
