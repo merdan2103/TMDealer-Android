@@ -1544,6 +1544,42 @@ private fun AccountSettingsPage(
 }
 
 @Composable
+private fun SessionErrorPage(message: String, onRetry: () -> Unit, onBack: () -> Unit) {
+    Column(
+        Modifier.fillMaxSize().padding(28.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Icon(Icons.Default.Verified, null, tint = Blue, modifier = Modifier.size(48.dp))
+        Text("Не удалось восстановить сессию", color = Navy, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        Text(message, color = Muted, textAlign = TextAlign.Center)
+        Button(onClick = onRetry, modifier = Modifier.fillMaxWidth()) { Text("Повторить") }
+        TextButton(onClick = onBack) { Text("Вернуться на главную") }
+    }
+}
+
+@Composable
+private fun RoleDeniedPage(onBack: () -> Unit) {
+    Column(
+        Modifier.fillMaxSize().padding(28.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Icon(Icons.Default.Person, null, tint = Blue, modifier = Modifier.size(48.dp))
+        Spacer(Modifier.height(16.dp))
+        Text("Доступ запрещён", color = Navy, fontSize = 23.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(8.dp))
+        Text(
+            "Мобильное приложение предназначено только для покупателей и розничных продавцов. Dealer и Manufacturer используют веб-платформу TMDealer.",
+            color = Muted,
+            textAlign = TextAlign.Center
+        )
+        Spacer(Modifier.height(20.dp))
+        Button(onClick = onBack, modifier = Modifier.fillMaxWidth()) { Text("Вернуться на главную") }
+    }
+}
+
+@Composable
 private fun AccountReadOnlyField(label: String, value: String) {
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(label, color = Muted, fontSize = 11.sp)
