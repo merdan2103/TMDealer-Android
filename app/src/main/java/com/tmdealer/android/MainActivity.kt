@@ -624,6 +624,108 @@ private fun TMDealerApp(
 }
 
 @Composable
+private fun PublicScanPage(
+    language: String,
+    api: ApiService,
+    onBack: () -> Unit
+) {
+    var code by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var authentic by remember { mutableStateOf<Boolean?>(null) }
+    var productName by remember { mutableStateOf<String?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+
+    fun submitCode(raw: String) {
+        if (busy) return
+        val normalized = runCatching { normalizeQrPayload(raw) }.getOrElse {
+            error = it.message ?: "Некорректный QR-код"
+            authentic = null
+            return
+        }
+        if (normalized.isBlank()) return
+        code = raw
+        busy = true
+        error = null
+        authentic = null
+        productName = null
+        scope.launch {
+            try {
+                val response = api.scan(normalized)
+                val body = response.body()
+                if (response.code() == 404) {
+                    authentic = false
+                } else if (!response.isSuccessful || body == null) {
+                    throw IllegalStateException(response.failureMessage("Не удалось проверить QR-код"))
+                } else {
+                    authentic = body.get("authentic")?.asBoolean == true
+                    productName = body.str("product_name")
+                }
+            } catch (e: Exception) {
+                error = e.message ?: "Ошибка проверки QR-кода"
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = "Back") }
+            Text("Публичная проверка QR", color = Navy, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        }
+        Text(
+            "Наведите камеру на QR-код товара. В гостевом режиме отображаются только название товара и результат проверки подлинности.",
+            color = Muted,
+            fontSize = 14.sp,
+            lineHeight = 21.sp
+        )
+        QrCameraScanner(Modifier.fillMaxWidth(), onCodeDetected = { value ->
+            if (!busy) submitCode(value)
+        })
+        OutlinedTextField(
+            value = code,
+            onValueChange = { code = it },
+            modifier = Modifier.fillMaxWidth(),
+            label = { Text("QR-код или ссылка") },
+            singleLine = true
+        )
+        Button(
+            onClick = { submitCode(code) },
+            enabled = !busy && code.isNotBlank(),
+            modifier = Modifier.fillMaxWidth().height(52.dp)
+        ) {
+            if (busy) CircularProgressIndicator(Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
+            else Text("Проверить подлинность")
+        }
+        error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        when (authentic) {
+            true -> Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Verified, null, tint = Teal, modifier = Modifier.size(26.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("QR-код найден в TMDealer", color = Teal, fontWeight = FontWeight.Bold)
+                    }
+                    Text(productName.orEmpty(), color = Navy, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                    Text("Подлинность QR подтверждена системой TMDealer.", color = Muted, fontSize = 13.sp)
+                }
+            }
+            false -> Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("QR-код не найден", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
+                    Text("Система TMDealer не подтвердила этот код.", color = Muted, fontSize = 13.sp)
+                }
+            }
+            null -> Unit
+        }
+    }
+}
+
+@Composable
 private fun LandingPage(
     language: String,
     authenticated: Boolean,
