@@ -529,8 +529,10 @@ private fun TMDealerApp(
                         startCode = scanCode,
                         sellerMode = page == "seller_scan",
                         onBack = ::goBack,
-                        onFound = { found ->
+                        onFound = { found, token ->
                             product = found
+                            scanCode = token
+                            globalError = null
                             page = "product"
                         },
                         onError = { globalError = it }
@@ -538,71 +540,60 @@ private fun TMDealerApp(
                     "product" -> ProductPage(
                         language = language,
                         product = product,
+                        qrToken = scanCode,
                         loading = busy,
                         message = globalError,
                         sellerMode = activeProfile?.profileType == "retail_seller",
-                        buyerConsent = buyerConsent,
-                        onConsent = { buyerConsent = it },
                         onBack = ::goBack,
-                        onSell = { buyerNameValue, buyerPhoneValue ->
-                            val code = product?.str("code_value") ?: ""
+                        onSell = { saleType, buyerNameValue, buyerPhoneValue, consent ->
                             scope.launch {
                                 busy = true
                                 try {
-                                    val request = SellRequest(
-                                        code = code,
-                                        buyer_name = if (buyerConsent) buyerNameValue.takeIf { it.isNotBlank() } else null,
-                                        buyer_phone = if (buyerConsent) buyerPhoneValue.takeIf { it.isNotBlank() } else null
+                                    val request = SaleCreateRequest(
+                                        token = scanCode,
+                                        sale_type = saleType,
+                                        consent_given = consent,
+                                        buyer_name = if (saleType == "personal_data") buyerNameValue.trim() else null,
+                                        buyer_phone = if (saleType == "personal_data") buyerPhoneValue.trim() else null
                                     )
                                     val response = api.registerSale(request)
-                                    if (!response.isSuccessful || response.body()?.success != true) throw IllegalStateException(response.failureMessage("Не удалось зарегистрировать продажу"))
-                                    globalError = response.body()?.message ?: "Продажа зарегистрирована"
-                                    page = "seller"
-                                } catch (e: Exception) { globalError = e.message ?: "Ошибка регистрации продажи" }
-                                finally { busy = false }
+                                    val body = response.body()
+                                    if (!response.isSuccessful || body == null) {
+                                        throw IllegalStateException(response.failureMessage("Не удалось зарегистрировать продажу"))
+                                    }
+                                    globalError = if (body.str("status") == "pending") {
+                                        "Продажа зарегистрирована. Ожидается подтверждение покупки покупателем."
+                                    } else {
+                                        "Продажа успешно зарегистрирована."
+                                    }
+                                    val refreshed = api.scan(scanCode)
+                                    if (refreshed.isSuccessful) product = refreshed.body() ?: product
+                                } catch (e: Exception) {
+                                    globalError = e.message ?: "Ошибка регистрации продажи"
+                                } finally {
+                                    busy = false
+                                }
                             }
                         },
                         onPurchase = {
-                            val code = product?.str("code_value") ?: ""
                             scope.launch {
                                 busy = true
                                 try {
-                                    val response = api.confirmPurchase(PurchaseRequest(code))
-                                    if (!response.isSuccessful || response.body()?.success != true) throw IllegalStateException(response.failureMessage("Не удалось подтвердить покупку"))
-                                    globalError = response.body()?.message ?: tr(language, "Purchase confirmed")
-                                    val scan = api.scan(ScanRequest(code))
-                                    if (scan.isSuccessful) product = scan.body()?.getAsJsonObject("product") ?: product
-                                } catch (e: Exception) { globalError = e.message ?: "Ошибка подтверждения покупки" }
-                                finally { busy = false }
+                                    val response = api.confirmPurchase(scanCode)
+                                    val body = response.body()
+                                    if (!response.isSuccessful || body == null) {
+                                        throw IllegalStateException(response.failureMessage("Не удалось подтвердить покупку"))
+                                    }
+                                    globalError = body.str("detail") ?: tr(language, "Purchase confirmed")
+                                    val refreshed = api.scan(scanCode)
+                                    if (refreshed.isSuccessful) product = refreshed.body() ?: product
+                                } catch (e: Exception) {
+                                    globalError = e.message ?: "Ошибка подтверждения покупки"
+                                } finally {
+                                    busy = false
+                                }
                             }
                         }
-                    )
-                    "seller_result" -> SellerResultPage(
-                        language = language,
-                        product = product,
-                        busy = busy,
-                        error = globalError,
-                        onBack = ::goBack,
-                        onSell = { buyerNameValue, buyerPhoneValue ->
-                            val code = product?.str("code_value") ?: ""
-                            scope.launch {
-                                busy = true
-                                try {
-                                    val request = SellRequest(
-                                        code = code,
-                                        buyer_name = if (buyerConsent) buyerNameValue.takeIf { it.isNotBlank() } else null,
-                                        buyer_phone = if (buyerConsent) buyerPhoneValue.takeIf { it.isNotBlank() } else null
-                                    )
-                                    val response = api.registerSale(request)
-                                    if (!response.isSuccessful || response.body()?.success != true) throw IllegalStateException(response.failureMessage("Не удалось зарегистрировать продажу"))
-                                    globalError = response.body()?.message ?: "Продажа зарегистрирована"
-                                    page = "seller"
-                                } catch (e: Exception) { globalError = e.message ?: "Ошибка регистрации продажи" }
-                                finally { busy = false }
-                            }
-                        },
-                        buyerConsent = buyerConsent,
-                        onConsent = { buyerConsent = it }
                     )
                     "purchases" -> PurchasesHistoryPage(language, api, ::goBack)
                     "sales" -> SalesHistoryPage(language, api, ::goBack)
