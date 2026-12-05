@@ -1,104 +1,80 @@
 package com.tmdealer.android.data
 
+import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import retrofit2.Response
 import retrofit2.http.Body
 import retrofit2.http.GET
+import retrofit2.http.PATCH
 import retrofit2.http.POST
+import retrofit2.http.Path
 import retrofit2.http.Query
 
-data class ApiMessage(
-    val success: Boolean = false,
-    val message: String? = null,
-    val email: String? = null
-)
-
 data class LoginRequest(
-    val login: String,
-    val password: String,
-    val device_name: String = "TMDealer Android"
-)
-
-data class LoginResponse(
-    val success: Boolean = false,
-    val message: String? = null,
-    val token_type: String? = null,
-    val access_token: String? = null,
-    val expires_in: Long? = null,
-    val user: JsonObject? = null
-)
-
-data class RegisterRequest(
-    val full_name: String,
-    val username: String,
     val email: String,
-    val phone: String?,
-    val password: String,
-    val confirm_password: String
+    val password: String
 )
 
-data class VerifyEmailRequest(val email: String, val code: String)
-data class ResendCodeRequest(val email: String)
-data class ScanRequest(val code: String)
-data class PurchaseRequest(val code: String)
+data class JwtTokenResponse(
+    val access: String? = null,
+    val refresh: String? = null
+)
 
-data class SellRequest(
-    val code: String,
+data class BuyerRegistrationRequest(
+    val email: String,
+    val password: String,
+    val first_name: String,
+    val last_name: String,
+    val phone: String = ""
+)
+
+data class LogoutRequest(val refresh: String)
+
+data class SaleCreateRequest(
+    val token: String,
+    val sale_type: String,
+    val consent_given: Boolean = false,
     val buyer_name: String? = null,
     val buyer_phone: String? = null
 )
 
-data class ProfileSelectRequest(val profile_id: Long)
-
 interface ApiService {
-    @POST("api/v1/auth/login")
-    suspend fun login(@Body request: LoginRequest): Response<LoginResponse>
+    @POST("api/v1/auth/login/")
+    suspend fun login(@Body request: LoginRequest): Response<JwtTokenResponse>
 
-    @POST("api/v1/auth/register")
-    suspend fun register(@Body request: RegisterRequest): Response<ApiMessage>
+    @POST("api/v1/auth/refresh/")
+    suspend fun refresh(@Body request: JsonObject): Response<JsonObject>
 
-    @POST("api/v1/auth/verify-email")
-    suspend fun verifyEmail(@Body request: VerifyEmailRequest): Response<ApiMessage>
+    @POST("api/v1/auth/register/")
+    suspend fun register(@Body request: BuyerRegistrationRequest): Response<JsonObject>
 
-    @POST("api/v1/auth/resend-verification")
-    suspend fun resendVerification(@Body request: ResendCodeRequest): Response<ApiMessage>
+    @GET("api/v1/auth/verify-email/")
+    suspend fun verifyEmail(@Query("token") token: String): Response<JsonObject>
 
-    @POST("api/v1/auth/forgot-password")
-    suspend fun forgotPassword(@Body request: ResendCodeRequest): Response<ApiMessage>
-
-    @POST("api/v1/auth/logout")
-    suspend fun logout(): Response<ApiMessage>
-
-    @GET("api/v1/auth/me")
+    @GET("api/v1/auth/me/")
     suspend fun me(): Response<JsonObject>
 
-    @GET("api/v1/account")
-    suspend fun account(): Response<JsonObject>
+    @POST("api/v1/auth/logout/")
+    suspend fun logout(@Body request: LogoutRequest): Response<JsonObject>
 
-    @POST("api/v1/account")
-    suspend fun accountAction(@Body request: JsonObject): Response<JsonObject>
+    @GET("api/v1/auth/profile/")
+    suspend fun retailSellerProfile(): Response<JsonObject>
 
-    @GET("api/v1/profiles")
-    suspend fun profiles(): Response<JsonObject>
+    @PATCH("api/v1/auth/profile/")
+    suspend fun updateRetailSellerProfile(@Body request: JsonObject): Response<JsonObject>
 
-    @POST("api/v1/profile/select")
-    suspend fun selectProfile(@Body request: ProfileSelectRequest): Response<JsonObject>
+    @GET("api/v1/catalog/scan/{token}/")
+    suspend fun scan(@Path("token") token: String): Response<JsonObject>
 
-    @POST("api/v1/scan")
-    suspend fun scan(@Body request: ScanRequest): Response<JsonObject>
+    @POST("api/v1/catalog/sales/")
+    suspend fun registerSale(@Body request: SaleCreateRequest): Response<JsonObject>
 
-    @POST("api/v1/purchase")
-    suspend fun confirmPurchase(@Body request: PurchaseRequest): Response<ApiMessage>
+    @POST("api/v1/catalog/scan/{token}/claim/")
+    suspend fun confirmPurchase(@Path("token") token: String): Response<JsonObject>
 
-    @POST("api/v1/sell")
-    suspend fun registerSale(@Body request: SellRequest): Response<ApiMessage>
+    @GET("api/v1/catalog/my-purchases/")
+    suspend fun purchases(): Response<JsonArray>
 
-    @GET("api/v1/sales")
-    suspend fun sales(@Query("limit") limit: Int = 20, @Query("offset") offset: Int = 0): Response<JsonObject>
-
-    @GET("api/v1/purchases")
-    suspend fun purchases(
-        @Query("limit") limit: Int = 20,
-        @Query("offset") offset: Int = 0
-    ): Response<JsonObject>
+    @GET("api/v1/catalog/my-sales/")
+    suspend fun sales(): Response<JsonArray>
 }
