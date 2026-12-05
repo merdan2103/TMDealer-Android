@@ -15,11 +15,19 @@ class SecureTokenStore(context: Context) {
 
     fun read(): String? = preferences.getString("access_token", null)
 
-    fun save(token: String) {
-        preferences.edit().putString("access_token", token).apply()
+    fun readRefresh(): String? = preferences.getString("refresh_token", null)
+
+    fun save(accessToken: String, refreshToken: String) {
+        preferences.edit()
+            .putString("access_token", accessToken)
+            .putString("refresh_token", refreshToken)
+            .apply()
     }
 
     fun clear() {
-        preferences.edit().remove("access_token").apply()
+        preferences.edit()
+            .remove("access_token")
+            .remove("refresh_token")
+            .apply()
     }
 }
