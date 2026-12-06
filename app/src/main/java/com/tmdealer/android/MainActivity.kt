@@ -1255,9 +1255,11 @@ private fun ProductPage(
     var buyerName by remember { mutableStateOf("") }
     var buyerPhone by remember { mutableStateOf("") }
 
-    val details = product?.getAsJsonObject("product")
-    val sale = product?.getAsJsonObject("sale")
-    val canClaim = product?.get("can_claim")?.asBoolean == true
+    // Django returns sale=null when a valid QR code has no registered sale yet.
+    // Avoid casting Gson JsonNull to JsonObject.
+    val details = product?.get("product")?.takeIf { it.isJsonObject }?.asJsonObject
+    val sale = product?.get("sale")?.takeIf { it.isJsonObject }?.asJsonObject
+    val canClaim = product?.get("can_claim")?.takeIf { it.isJsonPrimitive }?.asBoolean == true
     val imageUrl = details?.str("image")
 
     Column(
