@@ -1174,6 +1174,7 @@ private fun ScanPage(
     var code by remember { mutableStateOf(startCode) }
     var busy by remember { mutableStateOf(false) }
     var lastSubmittedCode by remember { mutableStateOf("") }
+    var scanError by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
 
     fun submitCode(raw: String) {
@@ -1186,6 +1187,7 @@ private fun ScanPage(
 
         lastSubmittedCode = normalized
         code = raw
+        scanError = null
         busy = true
         scope.launch {
             try {
@@ -1200,7 +1202,9 @@ private fun ScanPage(
                 onFound(body, normalized)
             } catch (e: Exception) {
                 lastSubmittedCode = ""
-                onError(e.message ?: "Ошибка проверки товара")
+                val readableError = e.message ?: "Ошибка проверки товара"
+                scanError = readableError
+                onError(readableError)
             } finally {
                 busy = false
             }
@@ -1221,11 +1225,22 @@ private fun ScanPage(
         })
         OutlinedTextField(
             value = code,
-            onValueChange = { code = it },
+            onValueChange = {
+                code = it
+                scanError = null
+                lastSubmittedCode = ""
+            },
             modifier = Modifier.fillMaxWidth(),
             label = { Text(tr(language, "QR code")) },
             singleLine = true
         )
+        scanError?.let {
+            Text(
+                it,
+                color = MaterialTheme.colorScheme.error,
+                fontSize = 14.sp
+            )
+        }
         Button(
             onClick = { submitCode(code) },
             modifier = Modifier.fillMaxWidth().height(52.dp),
