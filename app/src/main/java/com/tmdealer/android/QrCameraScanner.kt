@@ -10,7 +10,10 @@ import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.SpacedBy
 import androidx.compose.material3.Button
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -58,90 +61,105 @@ fun QrCameraScanner(
 
     val previewView = remember(context) {
         PreviewView(context).apply {
-            scaleType = PreviewView.ScaleType.FILL_CENTER
+            scaleType = PreviewView.ScaleType.FIT_CENTER
+            implementationMode = PreviewView.ImplementationMode.COMPATIBLE
         }
     }
 
-    DisposableEffect(lifecycleOwner, context) {
-        val cameraProviderFuture = ProcessCameraProvider.getInstance(context)
+    DisposableEffect(lifecycleOwner, context, previewView) {
+        val providerFuture = ProcessCameraProvider.getInstance(context)
         val mainExecutor = ContextCompat.getMainExecutor(context)
         val cameraExecutor = Executors.newSingleThreadExecutor()
         val scanner = BarcodeScanning.getClient()
         val disposed = AtomicBoolean(false)
         val delivered = AtomicBoolean(false)
         val frameInFlight = AtomicBoolean(false)
+        val scannerClosed = AtomicBoolean(false)
 
-        var boundProvider: ProcessCameraProvider? = null
-        var boundAnalysis: ImageAnalysis? = null
+        var provider: ProcessCameraProvider? = null
+        var analysisUseCase: ImageAnalysis? = null
 
-        val bindCamera = Runnable {
+        fun closeScannerWhenSafe() {
+            if (disposed.get() && !frameInFlight.get() &&
+                scannerClosed.compareAndSet(false, true)
+            ) {
+                runCatching { scanner.close() }
+                    .onFailure { Log.w(QR_CAMERA_TAG, "Scanner close failed", it) }
+            }
+        }
+
+        val bindTask = Runnable {
             if (disposed.get()) return@Runnable
-
             try {
-                val cameraProvider = cameraProviderFuture.get()
+                val cameraProvider = providerFuture.get()
                 if (disposed.get()) return@Runnable
 
-                val preview = Preview.Builder()
-                    .build()
-                    .also { it.surfaceProvider = previewView.surfaceProvider }
-
+                val preview = Preview.Builder().build().also {
+                    it.setSurfaceProvider(previewView.surfaceProvider)
+                }
                 val analysis = ImageAnalysis.Builder()
                     .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                     .build()
 
-                analysis.setAnalyzer(cameraExecutor) { imageProxy ->
-                    if (
-                        disposed.get() ||
-                        delivered.get() ||
+                analysis.setAnalyzer(cameraExecutor) { proxy ->
+                    if (disposed.get() || delivered.get() ||
                         !frameInFlight.compareAndSet(false, true)
                     ) {
-                        imageProxy.close()
+                        proxy.close()
+                        return@setAnalyzer
+                    }
+
+                    val mediaImage = proxy.image
+                    if (mediaImage == null) {
+                        frameInFlight.set(false)
+                        proxy.close()
+                        closeScannerWhenSafe()
                         return@setAnalyzer
                     }
 
                     try {
-                        val mediaImage = imageProxy.image
-                        if (mediaImage == null) {
-                            frameInFlight.set(false)
-                            imageProxy.close()
-                            return@setAnalyzer
-                        }
-
-                        val inputImage = InputImage.fromMediaImage(
+                        val input = InputImage.fromMediaImage(
                             mediaImage,
-                            imageProxy.imageInfo.rotationDegrees
+                            proxy.imageInfo.rotationDegrees
                         )
-
-                        scanner.process(inputImage)
+                        scanner.process(input)
                             .addOnSuccessListener(mainExecutor) { barcodes ->
                                 if (disposed.get() || delivered.get()) return@addOnSuccessListener
-
                                 val value = barcodes.firstOrNull()?.rawValue?.trim()
                                 if (!value.isNullOrEmpty() &&
                                     delivered.compareAndSet(false, true)
                                 ) {
-                                    latestOnCodeDetected(value)
+                                    try {
+                                        latestOnCodeDetected(value)
+                                    } catch (callbackError: Exception) {
+                                        delivered.set(false)
+                                        Log.e(QR_CAMERA_TAG, "QR callback failed", callbackError)
+                                    }
                                 }
                             }
                             .addOnFailureListener(mainExecutor) { error ->
-                                Log.w(QR_CAMERA_TAG, "ML Kit could not analyze a camera frame", error)
+                                Log.e(QR_CAMERA_TAG, "QR recognition failed", error)
                             }
                             .addOnCompleteListener(mainExecutor) {
-                                frameInFlight.set(false)
                                 try {
-                                    imageProxy.close()
-                                } catch (error: Exception) {
-                                    Log.w(QR_CAMERA_TAG, "Unable to close camera frame", error)
+                                    proxy.close()
+                                } catch (closeError: Exception) {
+                                    Log.w(QR_CAMERA_TAG, "ImageProxy close failed", closeError)
+                                } finally {
+                                    frameInFlight.set(false)
+                                    closeScannerWhenSafe()
                                 }
                             }
                     } catch (error: Exception) {
-                        frameInFlight.set(false)
                         try {
-                            imageProxy.close()
+                            proxy.close()
                         } catch (closeError: Exception) {
-                            Log.w(QR_CAMERA_TAG, "Unable to close camera frame after analyzer error", closeError)
+                            Log.w(QR_CAMERA_TAG, "ImageProxy close after failure failed", closeError)
+                        } finally {
+                            frameInFlight.set(false)
+                            closeScannerWhenSafe()
                         }
-                        Log.e(QR_CAMERA_TAG, "Camera frame analysis failed", error)
+                        Log.e(QR_CAMERA_TAG, "Unable to process camera frame", error)
                     }
                 }
 
@@ -150,9 +168,8 @@ fun QrCameraScanner(
                     return@Runnable
                 }
 
-                boundProvider = cameraProvider
-                boundAnalysis = analysis
-                cameraProvider.unbindAll()
+                provider = cameraProvider
+                analysisUseCase = analysis
                 cameraProvider.bindToLifecycle(
                     lifecycleOwner,
                     CameraSelector.DEFAULT_BACK_CAMERA,
@@ -160,22 +177,22 @@ fun QrCameraScanner(
                     analysis
                 )
             } catch (error: Exception) {
-                Log.e(QR_CAMERA_TAG, "Unable to start the QR camera", error)
+                Log.e(QR_CAMERA_TAG, "Unable to bind QR camera", error)
             }
         }
 
-        cameraProviderFuture.addListener(bindCamera, mainExecutor)
+        providerFuture.addListener(bindTask, mainExecutor)
 
         onDispose {
             disposed.set(true)
             try {
-                boundAnalysis?.clearAnalyzer()
-                boundProvider?.unbindAll()
+                analysisUseCase?.clearAnalyzer()
+                provider?.unbindAll()
             } catch (error: Exception) {
                 Log.w(QR_CAMERA_TAG, "Camera cleanup failed", error)
             }
-            scanner.close()
             cameraExecutor.shutdown()
+            closeScannerWhenSafe()
         }
     }
 
