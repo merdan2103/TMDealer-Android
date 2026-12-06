@@ -2,6 +2,7 @@ package com.tmdealer.android
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.util.Log
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
@@ -24,6 +25,8 @@ import com.google.mlkit.vision.common.InputImage
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
+private const val QR_CAMERA_TAG = "TMDealerQrCamera"
+
 @Composable
 fun QrCameraScanner(
     modifier: Modifier = Modifier,
@@ -31,12 +34,17 @@ fun QrCameraScanner(
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val latestOnCodeDetected by rememberUpdatedState(onCodeDetected)
+
     var granted by remember {
-        mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+                PackageManager.PERMISSION_GRANTED
+        )
     }
-    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
-        granted = it
-    }
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted = it }
 
     if (!granted) {
         Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -48,51 +56,131 @@ fun QrCameraScanner(
         return
     }
 
-    val previewView = remember { PreviewView(context).apply { scaleType = PreviewView.ScaleType.FILL_CENTER } }
-    val executor = remember { Executors.newSingleThreadExecutor() }
-    val scanner = remember { BarcodeScanning.getClient() }
-    val delivered = remember { AtomicBoolean(false) }
-
-    DisposableEffect(lifecycleOwner) {
-        val cameraProviderFuture = ProcessCameraProvider.getInstance(context)
-        val mainExecutor = ContextCompat.getMainExecutor(context)
-        val listener = Runnable {
-            try {
-                val cameraProvider = cameraProviderFuture.get()
-                val preview = Preview.Builder().build().also { it.surfaceProvider = previewView.surfaceProvider }
-                val analysis = ImageAnalysis.Builder()
-                    .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                    .build()
-                analysis.setAnalyzer(executor) { imageProxy ->
-                    val mediaImage = imageProxy.image
-                    if (mediaImage == null || delivered.get()) {
-                        imageProxy.close()
-                    } else {
-                        val input = InputImage.fromMediaImage(mediaImage, imageProxy.imageInfo.rotationDegrees)
-                        scanner.process(input)
-                            .addOnSuccessListener { barcodes ->
-                                val value = barcodes.firstOrNull()?.rawValue?.trim()
-                                if (!value.isNullOrEmpty() && delivered.compareAndSet(false, true)) onCodeDetected(value)
-                            }
-                            .addOnCompleteListener { imageProxy.close() }
-                    }
-                }
-                cameraProvider.unbindAll()
-                cameraProvider.bindToLifecycle(lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
-            } catch (_: Exception) {
-                // Camera errors are surfaced by the surrounding screen's manual-entry fallback.
-            }
-        }
-        cameraProviderFuture.addListener(listener, mainExecutor)
-        onDispose {
-            try {
-                val provider = cameraProviderFuture.get()
-                provider.unbindAll()
-            } catch (_: Exception) { }
-            scanner.close()
-            executor.shutdown()
+    val previewView = remember(context) {
+        PreviewView(context).apply {
+            scaleType = PreviewView.ScaleType.FILL_CENTER
         }
     }
 
-    AndroidView(factory = { previewView }, modifier = modifier.height(260.dp))
+    DisposableEffect(lifecycleOwner, context) {
+        val cameraProviderFuture = ProcessCameraProvider.getInstance(context)
+        val mainExecutor = ContextCompat.getMainExecutor(context)
+        val cameraExecutor = Executors.newSingleThreadExecutor()
+        val scanner = BarcodeScanning.getClient()
+        val disposed = AtomicBoolean(false)
+        val delivered = AtomicBoolean(false)
+        val frameInFlight = AtomicBoolean(false)
+
+        var boundProvider: ProcessCameraProvider? = null
+        var boundAnalysis: ImageAnalysis? = null
+
+        val bindCamera = Runnable {
+            if (disposed.get()) return@Runnable
+
+            try {
+                val cameraProvider = cameraProviderFuture.get()
+                if (disposed.get()) return@Runnable
+
+                val preview = Preview.Builder()
+                    .build()
+                    .also { it.surfaceProvider = previewView.surfaceProvider }
+
+                val analysis = ImageAnalysis.Builder()
+                    .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                    .build()
+
+                analysis.setAnalyzer(cameraExecutor) { imageProxy ->
+                    if (
+                        disposed.get() ||
+                        delivered.get() ||
+                        !frameInFlight.compareAndSet(false, true)
+                    ) {
+                        imageProxy.close()
+                        return@setAnalyzer
+                    }
+
+                    try {
+                        val mediaImage = imageProxy.image
+                        if (mediaImage == null) {
+                            frameInFlight.set(false)
+                            imageProxy.close()
+                            return@setAnalyzer
+                        }
+
+                        val inputImage = InputImage.fromMediaImage(
+                            mediaImage,
+                            imageProxy.imageInfo.rotationDegrees
+                        )
+
+                        scanner.process(inputImage)
+                            .addOnSuccessListener(mainExecutor) { barcodes ->
+                                if (disposed.get() || delivered.get()) return@addOnSuccessListener
+
+                                val value = barcodes.firstOrNull()?.rawValue?.trim()
+                                if (!value.isNullOrEmpty() &&
+                                    delivered.compareAndSet(false, true)
+                                ) {
+                                    latestOnCodeDetected(value)
+                                }
+                            }
+                            .addOnFailureListener(mainExecutor) { error ->
+                                Log.w(QR_CAMERA_TAG, "ML Kit could not analyze a camera frame", error)
+                            }
+                            .addOnCompleteListener(mainExecutor) {
+                                frameInFlight.set(false)
+                                try {
+                                    imageProxy.close()
+                                } catch (error: Exception) {
+                                    Log.w(QR_CAMERA_TAG, "Unable to close camera frame", error)
+                                }
+                            }
+                    } catch (error: Exception) {
+                        frameInFlight.set(false)
+                        try {
+                            imageProxy.close()
+                        } catch (closeError: Exception) {
+                            Log.w(QR_CAMERA_TAG, "Unable to close camera frame after analyzer error", closeError)
+                        }
+                        Log.e(QR_CAMERA_TAG, "Camera frame analysis failed", error)
+                    }
+                }
+
+                if (disposed.get()) {
+                    analysis.clearAnalyzer()
+                    return@Runnable
+                }
+
+                boundProvider = cameraProvider
+                boundAnalysis = analysis
+                cameraProvider.unbindAll()
+                cameraProvider.bindToLifecycle(
+                    lifecycleOwner,
+                    CameraSelector.DEFAULT_BACK_CAMERA,
+                    preview,
+                    analysis
+                )
+            } catch (error: Exception) {
+                Log.e(QR_CAMERA_TAG, "Unable to start the QR camera", error)
+            }
+        }
+
+        cameraProviderFuture.addListener(bindCamera, mainExecutor)
+
+        onDispose {
+            disposed.set(true)
+            try {
+                boundAnalysis?.clearAnalyzer()
+                boundProvider?.unbindAll()
+            } catch (error: Exception) {
+                Log.w(QR_CAMERA_TAG, "Camera cleanup failed", error)
+            }
+            scanner.close()
+            cameraExecutor.shutdown()
+        }
+    }
+
+    AndroidView(
+        factory = { previewView },
+        modifier = modifier.height(260.dp)
+    )
 }
