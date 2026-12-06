@@ -128,10 +128,14 @@ fun QrCameraScanner(
                                 if (!value.isNullOrEmpty() &&
                                     delivered.compareAndSet(false, true)
                                 ) {
+                                    // Stop accepting camera frames immediately after the first
+                                    // successful decode. Keeping ImageAnalysis active while the
+                                    // UI processes the API response can trigger repeated analyzer
+                                    // callbacks on some devices (notably Xiaomi/HyperOS).
                                     try {
+                                        analysisUseCase?.clearAnalyzer()
                                         latestOnCodeDetected(value)
                                     } catch (callbackError: Exception) {
-                                        delivered.set(false)
                                         Log.e(QR_CAMERA_TAG, "QR callback failed", callbackError)
                                     }
                                 }
@@ -146,6 +150,12 @@ fun QrCameraScanner(
                                     Log.w(QR_CAMERA_TAG, "ImageProxy close failed", closeError)
                                 } finally {
                                     frameInFlight.set(false)
+                                    if (delivered.get()) {
+                                        // The current ImageProxy is now closed; it is safe to
+                                        // release the camera session after a successful scan.
+                                        runCatching { provider?.unbindAll() }
+                                            .onFailure { Log.w(QR_CAMERA_TAG, "Camera unbind after scan failed", it) }
+                                    }
                                     closeScannerWhenSafe()
                                 }
                             }
