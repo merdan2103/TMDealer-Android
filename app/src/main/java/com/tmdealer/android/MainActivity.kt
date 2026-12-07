@@ -89,7 +89,8 @@ private val translations = mapOf(
     "Don't have an account? Create one" to listOf("Don't have an account? Create one", "Нет аккаунта? Создайте его", "Hasabyňyz ýokmy? Dörediň"),
     "Create account" to listOf("Create account", "Создать аккаунт", "Hasap döretmek"),
     "Register your TMDealer account" to listOf("Register your TMDealer account", "Зарегистрируйте аккаунт TMDealer", "TMDealer hasabyňyzy bellige alyň"),
-    "Full name" to listOf("Full name", "Полное имя", "Doly ady"),
+    "First name" to listOf("First name", "Имя", "Ady"),
+    "Last name" to listOf("Last name", "Фамилия", "Familiýasy"),
     "Username" to listOf("Username", "Имя пользователя", "Ulanyjy ady"),
     "Email address" to listOf("Email address", "Email", "Email salgysy"),
     "Phone number" to listOf("Phone number", "Телефон (необязательно)", "Telefon belgisi"),
@@ -461,23 +462,23 @@ private fun TMDealerApp(
                     "register" -> RegisterPage(
                         language = language,
                         onBack = ::goBack,
-                        onSubmit = { fullName, email, phone, password, confirm, setBusy, setError ->
+                        onSubmit = { firstName, lastName, email, phone, password, confirm, setBusy, setError ->
                             setBusy(true)
                             scope.launch {
                                 try {
-                                    if (fullName.isBlank()) throw IllegalArgumentException("Введите полное имя.")
+                                    if (firstName.isBlank()) throw IllegalArgumentException("Введите имя.")
+                                    if (lastName.isBlank()) throw IllegalArgumentException("Введите фамилию.")
                                     if (!android.util.Patterns.EMAIL_ADDRESS.matcher(email.trim()).matches()) {
                                         throw IllegalArgumentException("Введите корректный Email.")
                                     }
                                     if (password.length < 12) throw IllegalArgumentException("Пароль должен содержать не менее 12 символов.")
                                     if (password != confirm) throw IllegalArgumentException("Пароли не совпадают.")
 
-                                    val nameParts = fullName.trim().split(Regex("\\s+"), limit = 2)
                                     val request = BuyerRegistrationRequest(
                                         email = email.trim(),
                                         password = password,
-                                        first_name = nameParts.first(),
-                                        last_name = nameParts.getOrNull(1).orEmpty(),
+                                        first_name = firstName.trim(),
+                                        last_name = lastName.trim(),
                                         phone = phone.trim()
                                     )
                                     val response = api.register(request)
@@ -928,9 +929,10 @@ private fun LoginPage(
 private fun RegisterPage(
     language: String,
     onBack: () -> Unit,
-    onSubmit: (String, String, String, String, String, (Boolean) -> Unit, (String) -> Unit) -> Unit
+    onSubmit: (String, String, String, String, String, String, (Boolean) -> Unit, (String) -> Unit) -> Unit
 ) {
-    var fullName by remember { mutableStateOf("") }
+    var firstName by remember { mutableStateOf("") }
+    var lastName by remember { mutableStateOf("") }
     var email by remember { mutableStateOf("") }
     var phone by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
@@ -939,7 +941,8 @@ private fun RegisterPage(
     var error by remember { mutableStateOf<String?>(null) }
 
     AuthFrame(tr(language, "Create account"), tr(language, "Register your TMDealer account"), onBack) {
-        OutlinedTextField(fullName, { fullName = it; error = null }, label = { Text(tr(language, "Full name")) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+        OutlinedTextField(firstName, { firstName = it; error = null }, label = { Text(tr(language, "First name")) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+        OutlinedTextField(lastName, { lastName = it; error = null }, label = { Text(tr(language, "Last name")) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
         OutlinedTextField(
             email, { email = it; error = null },
             label = { Text(tr(language, "Email address")) },
@@ -958,8 +961,8 @@ private fun RegisterPage(
         PasswordInputField(confirm, { confirm = it }, tr(language, "Confirm password"))
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         Button(
-            onClick = { onSubmit(fullName, email, phone, password, confirm, { busy = it }, { error = it }) },
-            enabled = !busy,
+            onClick = { onSubmit(firstName, lastName, email, phone, password, confirm, { busy = it }, { error = it }) },
+            enabled = !busy && firstName.isNotBlank() && lastName.isNotBlank(),
             modifier = Modifier.fillMaxWidth().height(52.dp)
         ) {
             if (busy) CircularProgressIndicator(Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
