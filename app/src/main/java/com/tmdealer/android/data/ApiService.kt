@@ -2,6 +2,7 @@ package com.tmdealer.android.data
 
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
+import com.google.gson.JsonElement
 import retrofit2.Response
 import retrofit2.http.Body
 import retrofit2.http.DELETE
@@ -96,7 +97,7 @@ interface ApiService {
     suspend fun sales(): Response<JsonArray>
 
     @GET("api/v1/auth/applications/")
-    suspend fun registrationApplications(): Response<JsonArray>
+    suspend fun registrationApplications(): Response<JsonElement>
 
     @POST("api/v1/auth/applications/")
     suspend fun createRegistrationApplication(@Body request: JsonObject): Response<JsonObject>
