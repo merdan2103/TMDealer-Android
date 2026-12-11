@@ -547,6 +547,7 @@ private fun TMDealerApp(
                         onLanguage = ::setLanguage,
                         onScan = { scanCode = ""; product = null; navigate("scan") },
                         onPurchases = { navigate("purchases") },
+                        onBusinessApplication = { navigate("business_application") },
                         onSettings = { navigate("account") },
                         onLogout = {
                             scope.launch {
@@ -664,6 +665,12 @@ private fun TMDealerApp(
                     )
                     "purchases" -> PurchasesHistoryPage(language, api, ::goBack)
                     "sales" -> SalesHistoryPage(language, api, ::goBack)
+                    "business_application" -> BusinessApplicationPage(
+                        language = language,
+                        user = user,
+                        api = api,
+                        onBack = ::goBack
+                    )
                     "account" -> AccountSettingsPage(language, api, user, ::goBack)
                     else -> SessionErrorPage("Экран пока не реализован", onRetry = { page = "dashboard" }, onBack = ::goBack)
                 }
@@ -1059,6 +1066,7 @@ private fun UserDashboard(
     onLanguage: (String) -> Unit,
     onScan: () -> Unit,
     onPurchases: () -> Unit,
+    onBusinessApplication: () -> Unit,
     onSettings: () -> Unit,
     onLogout: () -> Unit
 ) {
@@ -1086,7 +1094,13 @@ private fun UserDashboard(
                 )
                 NavigationBarItem(
                     selected = selectedTab == 3,
-                    onClick = { selectedTab = 3; onSettings() },
+                    onClick = { selectedTab = 3; onBusinessApplication() },
+                    icon = { Icon(Icons.Default.Inventory2, contentDescription = null) },
+                    label = { Text("Заявка") }
+                )
+                NavigationBarItem(
+                    selected = selectedTab == 4,
+                    onClick = { selectedTab = 4; onSettings() },
                     icon = { Icon(Icons.Default.Person, contentDescription = null) },
                     label = { Text("Профиль") }
                 )
@@ -1131,6 +1145,277 @@ private fun UserDashboard(
                 "Товары, покупку которых вы подтвердили в своём аккаунте", onPurchases)
             Text("Подтверждение покупки доступно только для зарегистрированной на ваш аккаунт продажи, ожидающей подтверждения.",
                 color = Muted, fontSize = 12.sp, lineHeight = 17.sp)
+        }
+    }
+}
+
+private data class BusinessApplicationForm(
+    val businessType: String = "manufacturer",
+    val companyName: String = "",
+    val country: String = "",
+    val city: String = "",
+    val contactPerson: String = "",
+    val contactPosition: String = "",
+    val workEmail: String = "",
+    val phone: String = "",
+    val website: String = "",
+    val applicantComment: String = ""
+) {
+    fun toJson(): JsonObject = JsonObject().apply {
+        addProperty("business_type", businessType)
+        addProperty("company_name", companyName.trim())
+        addProperty("country", country.trim())
+        addProperty("city", city.trim())
+        addProperty("contact_person", contactPerson.trim())
+        addProperty("contact_position", contactPosition.trim())
+        addProperty("work_email", workEmail.trim())
+        addProperty("phone", phone.trim())
+        addProperty("website", website.trim())
+        addProperty("applicant_comment", applicantComment.trim())
+    }
+}
+
+private fun applicationItems(element: com.google.gson.JsonElement?): List<JsonObject> {
+    if (element == null || element.isJsonNull) return emptyList()
+    return runCatching {
+        when {
+            element.isJsonArray -> element.asJsonArray.mapNotNull { it.takeIf { v -> v.isJsonObject }?.asJsonObject }
+            element.isJsonObject -> {
+                val results = element.asJsonObject.get("results")
+                if (results != null && results.isJsonArray) results.asJsonArray.mapNotNull { it.takeIf { v -> v.isJsonObject }?.asJsonObject }
+                else emptyList()
+            }
+            else -> emptyList()
+        }
+    }.getOrDefault(emptyList())
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun BusinessApplicationPage(
+    language: String,
+    user: AccountUser?,
+    api: ApiService,
+    onBack: () -> Unit
+) {
+    val isEmailVerified = user?.emailVerified == true
+    var application by remember { mutableStateOf<JsonObject?>(null) }
+    var form by remember { mutableStateOf(BusinessApplicationForm()) }
+    var editing by remember { mutableStateOf(false) }
+    var loading by remember { mutableStateOf(true) }
+    var saving by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var notice by remember { mutableStateOf<String?>(null) }
+    var typeMenu by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val ru = language == "ru"
+    val tk = language == "tk"
+    fun tr3(en: String, ruText: String, tkText: String) = when { ru -> ruText; tk -> tkText; else -> en }
+    fun statusLabel(status: String) = when (status) {
+        "pending" -> tr3("Pending", "На рассмотрении", "Garaşylýar")
+        "approved" -> tr3("Approved", "Одобрена", "Tassyklandy")
+        "rejected" -> tr3("Rejected", "Отклонена", "Ret edildi")
+        "revision_required" -> tr3("Revision required", "Требуется доработка", "Düzediş talap edilýär")
+        else -> status
+    }
+    fun fillFrom(item: JsonObject?) {
+        application = item
+        if (item != null) {
+            form = BusinessApplicationForm(
+                businessType = item.str("business_type") ?: "manufacturer",
+                companyName = item.str("company_name").orEmpty(),
+                country = item.str("country").orEmpty(),
+                city = item.str("city").orEmpty(),
+                contactPerson = item.str("contact_person").orEmpty(),
+                contactPosition = item.str("contact_position").orEmpty(),
+                workEmail = item.str("work_email").orEmpty(),
+                phone = item.str("phone").orEmpty(),
+                website = item.str("website").orEmpty(),
+                applicantComment = item.str("applicant_comment").orEmpty()
+            )
+        }
+    }
+    suspend fun load() {
+        loading = true
+        error = null
+        try {
+            val response = api.registrationApplications()
+            val body = response.body()
+            if (!response.isSuccessful || body == null) throw IllegalStateException(response.failureMessage(tr3("Unable to load application", "Не удалось загрузить заявку", "Arzany ýükläp bolmady")))
+            fillFrom(applicationItems(body).firstOrNull())
+        } catch (e: Exception) {
+            error = e.message ?: tr3("Unable to load application", "Не удалось загрузить заявку", "Arzany ýükläp bolmady")
+        } finally { loading = false }
+    }
+    LaunchedEffect(user?.id) { load() }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(tr3("Business application", "Бизнес-заявка", "Işewürlik arzasy")) },
+                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = "Back") } }
+            )
+        }
+    ) { padding ->
+        Column(
+            Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                tr3("Apply for a business role", "Заявка на бизнес-роль", "Işewürlik wezipesine arza"),
+                color = Navy, fontSize = 23.sp, fontWeight = FontWeight.Bold
+            )
+            Text(
+                tr3("Choose the role you need. Access is enabled only after administrator approval.",
+                    "Выберите нужную роль. Доступ откроется только после одобрения администратором.",
+                    "Gerekli görnüşi saýlaň. Elýeterlilik diňe administrator tassyklandan soň açylar."),
+                color = Muted
+            )
+            if (!isEmailVerified) {
+                Card(colors = CardDefaults.cardColors(containerColor = Color(0xFFFFF4E5))) {
+                    Text(
+                        tr3("Verify your email before submitting an application.",
+                            "Перед подачей заявки подтвердите Email.",
+                            "Arza bermezden öň Email-i tassyklaň."),
+                        Modifier.padding(14.dp), color = Orange
+                    )
+                }
+            }
+            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            notice?.let { Text(it, color = Teal) }
+            if (loading) {
+                Box(Modifier.fillMaxWidth().padding(28.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+            } else if (application != null && !editing) {
+                val item = application!!
+                Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                        Text(item.str("company_name").orEmpty(), color = Navy, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                        Text(
+                            when (item.str("business_type")) {
+                                "manufacturer" -> tr3("Manufacturer", "Производитель", "Öndüriji")
+                                "dealer" -> tr3("Dealer", "Дилер", "Diler")
+                                else -> tr3("Retail Seller", "Розничный продавец", "Bölek satuwçy")
+                            },
+                            color = Blue, fontWeight = FontWeight.SemiBold
+                        )
+                        Text(statusLabel(item.str("status").orEmpty()), color = Navy, fontWeight = FontWeight.Bold)
+                        val review = item.str("review_comment").orEmpty()
+                        if (review.isNotBlank()) {
+                            Divider()
+                            Text(tr3("Administrator comment", "Комментарий администратора", "Administratoryň düşündirişi"), color = Muted, fontSize = 12.sp)
+                            Text(review, color = Navy)
+                        }
+                        Text(listOf(item.str("country"), item.str("city")).filterNotNull().joinToString(", "), color = Muted)
+                        if (item.str("status") == "revision_required") {
+                            Button(onClick = { editing = true }, modifier = Modifier.fillMaxWidth()) {
+                                Text(tr3("Edit application", "Исправить заявку", "Arzany düzet"))
+                            }
+                        }
+                    }
+                }
+            } else if (application == null && !editing) {
+                Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                    Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(tr3("No application submitted yet.", "Вы ещё не подавали заявку.", "Siz entek arza bermediňiz."), color = Navy)
+                        Button(onClick = { editing = true }, modifier = Modifier.fillMaxWidth()) {
+                            Text(tr3("Create application", "Создать заявку", "Arza döret"))
+                        }
+                    }
+                }
+            }
+            if (editing && !loading) {
+                Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(11.dp)) {
+                        Text(tr3("Business details", "Данные компании", "Kompaniýa maglumatlary"), color = Navy, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                        ExposedDropdownMenuBox(expanded = typeMenu, onExpandedChange = { if (application == null) typeMenu = !typeMenu }) {
+                            OutlinedTextField(
+                                value = when (form.businessType) {
+                                    "manufacturer" -> tr3("Manufacturer", "Производитель", "Öndüriji")
+                                    "dealer" -> tr3("Dealer", "Дилер", "Diler")
+                                    else -> tr3("Retail Seller", "Розничный продавец", "Bölek satuwçy")
+                                },
+                                onValueChange = {},
+                                readOnly = true,
+                                label = { Text(tr3("Business type", "Тип бизнеса", "Işewürligiň görnüşi")) },
+                                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = typeMenu) },
+                                modifier = Modifier.menuAnchor().fillMaxWidth()
+                            )
+                            ExposedDropdownMenu(expanded = typeMenu, onDismissRequest = { typeMenu = false }) {
+                                listOf("manufacturer", "dealer", "retail_seller").forEach { type ->
+                                    DropdownMenuItem(
+                                        text = { Text(when(type) {
+                                            "manufacturer" -> tr3("Manufacturer", "Производитель", "Öndüriji")
+                                            "dealer" -> tr3("Dealer", "Дилер", "Diler")
+                                            else -> tr3("Retail Seller", "Розничный продавец", "Bölek satuwçy")
+                                        }) },
+                                        onClick = { form = form.copy(businessType = type); typeMenu = false }
+                                    )
+                                }
+                            }
+                        }
+                        @Composable
+                        fun field(label: String, value: String, update: (String) -> Unit, required: Boolean = true, singleLine: Boolean = true) {
+                            OutlinedTextField(
+                                value = value, onValueChange = update, label = { Text(label) },
+                                modifier = Modifier.fillMaxWidth(), singleLine = singleLine,
+                                keyboardOptions = if (label.contains("email", true) || label.contains("почт", true)) KeyboardOptions(keyboardType = KeyboardType.Email) else KeyboardOptions.Default
+                            )
+                        }
+                        field(tr3("Company name *", "Название компании *", "Kompaniýanyň ady *"), form.companyName, { form = form.copy(companyName = it) })
+                        field(tr3("Country *", "Страна *", "Ýurt *"), form.country, { form = form.copy(country = it) })
+                        field(tr3("City *", "Город *", "Şäher *"), form.city, { form = form.copy(city = it) })
+                        field(tr3("Contact person *", "Контактное лицо *", "Habarlaşylýan adam *"), form.contactPerson, { form = form.copy(contactPerson = it) })
+                        field(tr3("Position *", "Должность *", "Wezipesi *"), form.contactPosition, { form = form.copy(contactPosition = it) })
+                        field(tr3("Work email *", "Рабочий Email *", "Iş Email *"), form.workEmail, { form = form.copy(workEmail = it) })
+                        field(tr3("Phone *", "Телефон *", "Telefon *"), form.phone, { form = form.copy(phone = it) })
+                        field(tr3("Website (optional)", "Сайт (необязательно)", "Websaýt (hökmany däl)"), form.website, { form = form.copy(website = it) }, required = false)
+                        OutlinedTextField(
+                            value = form.applicantComment, onValueChange = { form = form.copy(applicantComment = it) },
+                            label = { Text(tr3("Additional comment (optional)", "Дополнительный комментарий (необязательно)", "Goşmaça düşündiriş (hökmany däl)")) },
+                            modifier = Modifier.fillMaxWidth(), minLines = 3
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(onClick = { editing = false }, modifier = Modifier.weight(1f), enabled = !saving) {
+                                Text(tr3("Cancel", "Отмена", "Ýatyr"))
+                            }
+                            Button(
+                                onClick = {
+                                    val required = listOf(form.companyName, form.country, form.city, form.contactPerson, form.contactPosition, form.workEmail, form.phone)
+                                    if (!isEmailVerified) {
+                                        error = tr3("Verify your email first.", "Сначала подтвердите Email.", "Ilki Email-i tassyklaň.")
+                                    } else if (required.any { it.isBlank() } ||
+                                        !android.util.Patterns.EMAIL_ADDRESS.matcher(form.workEmail.trim()).matches() ||
+                                        (form.website.isNotBlank() && !android.util.Patterns.WEB_URL.matcher(form.website.trim()).matches())
+                                    ) {
+                                        error = tr3("Complete all required fields and check email/website format.", "Заполните обязательные поля и проверьте формат Email/сайта.", "Hökmany meýdanlary dolduryň we Email/Websaýt formatyny barlaň.")
+                                    } else {
+                                        scope.launch {
+                                            saving = true; error = null; notice = null
+                                            try {
+                                                val response = if (application?.str("status") == "revision_required") {
+                                                    api.updateRegistrationApplication(application!!.str("id").orEmpty(), form.toJson())
+                                                } else {
+                                                    api.createRegistrationApplication(form.toJson())
+                                                }
+                                                if (!response.isSuccessful || response.body() == null) throw IllegalStateException(response.failureMessage(tr3("Unable to save application", "Не удалось сохранить заявку", "Arzany ýatda saklap bolmady")))
+                                                fillFrom(response.body())
+                                                editing = false
+                                                notice = tr3("Application saved successfully.", "Заявка успешно сохранена.", "Arza üstünlikli ýatda saklandy.")
+                                            } catch (e: Exception) {
+                                                error = e.message ?: tr3("Unable to save application", "Не удалось сохранить заявку", "Arzany ýatda saklap bolmady")
+                                            } finally { saving = false }
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.weight(1f), enabled = !saving && isEmailVerified
+                            ) {
+                                if (saving) CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                                else Text(if (application == null) tr3("Submit", "Отправить", "Iber") else tr3("Save", "Сохранить", "Ýatda sakla"))
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
