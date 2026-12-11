@@ -573,6 +573,12 @@ private fun TMDealerApp(
                             }
                         }
                     )
+                    "seller_stock" -> SellerStockPage(
+                        api = api,
+                        userId = user?.id.orEmpty(),
+                        language = language,
+                        onBack = ::goBack
+                    )
                     "seller" -> RetailSellerDashboard(
                         profile = activeProfile,
                         api = api,
@@ -580,6 +586,7 @@ private fun TMDealerApp(
                         onLanguage = ::setLanguage,
                         onScan = { scanCode = ""; product = null; navigate("seller_scan") },
                         onSales = { navigate("sales") },
+                        onStock = { navigate("seller_stock") },
                         onSettings = { navigate("account") },
                         onLogout = {
                             scope.launch {
@@ -1041,18 +1048,32 @@ private fun AuthFrame(title: String, subtitle: String, onBack: () -> Unit, conte
             .background(Brush.verticalGradient(listOf(Color(0xFFE7F0FF), Color(0xFFF8FAFF), Color(0xFFE9FBF5))))
             .verticalScroll(rememberScrollState())
             .imePadding()
-            .padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+            .padding(horizontal = 20.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = "Back") }
-        BrandLogo()
-        Text(title, color = Navy, fontSize = 29.sp, fontWeight = FontWeight.ExtraBold)
-        Text(subtitle, color = Muted)
-        Spacer(Modifier.height(8.dp))
+        IconButton(onClick = onBack, modifier = Modifier.size(42.dp)) {
+            Icon(Icons.Default.ArrowBack, contentDescription = "Back")
+        }
+        Row(
+            Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Image(
+                painter = painterResource(R.drawable.tmdealer_logo),
+                contentDescription = "TMDealer",
+                modifier = Modifier.width(66.dp).height(72.dp)
+            )
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(title, color = Navy, fontSize = 22.sp, lineHeight = 26.sp, fontWeight = FontWeight.ExtraBold)
+                Text(subtitle, color = Muted, fontSize = 13.sp, lineHeight = 17.sp)
+            }
+        }
+        Spacer(Modifier.height(2.dp))
         Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp),
             colors = CardDefaults.cardColors(containerColor = Color.White),
             elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)) {
-            Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(13.dp), content = content)
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
         }
         Text("TMDealer — доверие в каждой покупке", color = Blue, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
     }
@@ -1420,6 +1441,287 @@ private fun BusinessApplicationPage(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SellerStockPage(
+    api: ApiService,
+    userId: String,
+    language: String,
+    onBack: () -> Unit
+) {
+    var selected by remember { mutableStateOf(0) }
+    var transfers by remember { mutableStateOf<List<JsonObject>>(emptyList()) }
+    var products by remember { mutableStateOf<List<JsonObject>>(emptyList()) }
+    var groups by remember { mutableStateOf<List<JsonObject>>(emptyList()) }
+    var selectedProduct by remember { mutableStateOf("") }
+    var quantity by remember { mutableStateOf("1") }
+    var groupPayload by remember { mutableStateOf("") }
+    var loading by remember { mutableStateOf(true) }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var notice by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    val ru = language == "ru"
+    val tk = language == "tk"
+    fun tr3(en: String, ruText: String, tkText: String) = when { ru -> ruText; tk -> tkText; else -> en }
+    fun statusLabel(status: String) = when (status) {
+        "pending" -> tr3("Pending", "Ожидает подтверждения", "Tassyklama garaşýar")
+        "confirmed" -> tr3("Confirmed", "Принята", "Kabul edildi")
+        "rejected" -> tr3("Rejected", "Отклонена", "Ret edildi")
+        else -> status
+    }
+    suspend fun reload() {
+        loading = true
+        error = null
+        try {
+            val t = api.stockTransfers()
+            val p = api.products()
+            val g = api.stockGroups()
+            if (!t.isSuccessful || t.body() == null) throw IllegalStateException(t.failureMessage("Не удалось загрузить передачи"))
+            if (!p.isSuccessful || p.body() == null) throw IllegalStateException(p.failureMessage("Не удалось загрузить товары"))
+            transfers = t.body()!!.mapNotNull { runCatching { it.asJsonObject }.getOrNull() }
+            products = p.body()!!.mapNotNull { runCatching { it.asJsonObject }.getOrNull() }
+            groups = if (g.isSuccessful) g.body()?.mapNotNull { runCatching { it.asJsonObject }.getOrNull() } ?: emptyList() else emptyList()
+            if (selectedProduct.isBlank()) selectedProduct = products.firstOrNull()?.str("id").orEmpty()
+        } catch (e: Exception) {
+            error = e.message ?: "Не удалось загрузить склад"
+        } finally { loading = false }
+    }
+    LaunchedEffect(userId) { reload() }
+
+    val incoming = transfers.filter { it.str("recipient_id") == userId && it.str("status") == "pending" }
+    val outgoing = transfers.filter { it.str("sender_id") == userId }
+    val returns = transfers.filter { it.str("transfer_type") == "return" }
+    val parsedGroupToken = groupPayload.trim().split("|").let { parts ->
+        if (parts.size >= 3 && parts.firstOrNull() == "TMG1" && parts.all { it.isNotBlank() }) parts[1] else ""
+    }
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(tr3("Stock", "Склад и приёмка", "Ammar")) },
+                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = "Back") } },
+                actions = { IconButton(onClick = { scope.launch { reload() } }) { Icon(Icons.Default.Refresh, contentDescription = "Refresh") } }
+            )
+        },
+        bottomBar = {
+            NavigationBar(containerColor = Color.White) {
+                listOf(
+                    tr3("Receiving", "Приёмка", "Kabul etmek"),
+                    tr3("Returns", "Возвраты", "Gaýtaryş"),
+                    tr3("History", "История", "Taryh")
+                ).forEachIndexed { index, label ->
+                    NavigationBarItem(
+                        selected = selected == index,
+                        onClick = { selected = index },
+                        icon = { Icon(when(index) { 0 -> Icons.Default.Inventory2; 1 -> Icons.Default.Undo; else -> Icons.Default.History }, contentDescription = null) },
+                        label = { Text(label, maxLines = 1) }
+                    )
+                }
+            }
+        }
+    ) { padding ->
+        Column(
+            Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                tr3("Stock movements", "Поступление и возврат товара", "Haryt kabul etmek we gaýtarmak"),
+                color = Navy, fontSize = 22.sp, fontWeight = FontWeight.Bold
+            )
+            Text(
+                tr3("Accept incoming goods or return unsold goods only to the supplier from whom they were received.",
+                    "Принимайте поступивший товар или возвращайте непроданный только тому поставщику, от которого он был получен.",
+                    "Gelen harytlary kabul ediň ýa-da satylmadyk harydy diňe alan üpjün edijiňize gaýtaryň."),
+                color = Muted, fontSize = 13.sp
+            )
+            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            notice?.let { Text(it, color = Teal) }
+            if (loading) {
+                Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+            } else when (selected) {
+                0 -> {
+                    Text(tr3("Incoming transfers", "Входящие передачи", "Gelen geçirmeler"), color = Navy, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                    if (incoming.isEmpty()) Text(tr3("No transfers awaiting receipt.", "Нет передач, ожидающих приёмки.", "Kabul edilmegine garaşýan geçirme ýok."), color = Muted)
+                    incoming.forEach { item ->
+                        val id = item.str("id").orEmpty()
+                        val items = item.get("items")?.takeIf { it.isJsonArray }?.asJsonArray
+                        Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                            Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                                Text(tr3("Incoming goods", "Поступление товара", "Haryt kabul etmek"), color = Navy, fontWeight = FontWeight.Bold)
+                                Text(tr3("Units", "Количество", "Mukdary") + ": ${items?.size() ?: 0}", color = Muted)
+                                items?.forEach { element ->
+                                    val row = runCatching { element.asJsonObject }.getOrNull()
+                                    Text("• " + (row?.str("product_name") ?: "Товар"), color = Navy, fontSize = 13.sp)
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Button(
+                                        onClick = {
+                                            scope.launch {
+                                                busy = true; error = null; notice = null
+                                                try {
+                                                    val result = api.decideStockTransfer(id, "confirm")
+                                                    if (!result.isSuccessful) throw IllegalStateException(result.failureMessage("Не удалось подтвердить приёмку"))
+                                                    notice = tr3("Goods received. Your stock was updated.", "Приёмка подтверждена. Остатки обновлены.", "Haryt kabul edildi. Galyndy täzelendi.")
+                                                    reload()
+                                                } catch (e: Exception) { error = e.message }
+                                                finally { busy = false }
+                                            }
+                                        }, enabled = !busy, modifier = Modifier.weight(1f)
+                                    ) { Text(tr3("Accept", "Принять", "Kabul et")) }
+                                    OutlinedButton(
+                                        onClick = {
+                                            scope.launch {
+                                                busy = true; error = null; notice = null
+                                                try {
+                                                    val result = api.decideStockTransfer(id, "reject")
+                                                    if (!result.isSuccessful) throw IllegalStateException(result.failureMessage("Не удалось отклонить передачу"))
+                                                    notice = tr3("Transfer rejected.", "Передача отклонена.", "Geçirme ret edildi.")
+                                                    reload()
+                                                } catch (e: Exception) { error = e.message }
+                                                finally { busy = false }
+                                            }
+                                        }, enabled = !busy, modifier = Modifier.weight(1f)
+                                    ) { Text(tr3("Reject", "Отклонить", "Ret et")) }
+                                }
+                            }
+                        }
+                    }
+                }
+                1 -> {
+                    Text(tr3("Return unsold goods", "Возврат непроданного товара", "Satylmadyk harydy gaýtarmak"), color = Navy, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                    Text(
+                        tr3("An intact, unopened package must be returned using its complete group QR. For opened packages, return individual unsold units; the system identifies the original supplier from the transfer history.",
+                            "Целую невскрытую упаковку возвращайте по полному групповому QR. Из вскрытой упаковки возвращаются отдельные непроданные единицы; первоначального поставщика система определяет по истории передач.",
+                            "Açylmadyk doly gaplamany topar QR bilen gaýtaryň. Açylan gaplamadan aýratyn satylmadyk birlikleri gaýtaryň; üpjün edijini ulgam geçirme taryhyndan kesgitleýär."),
+                        color = Muted, fontSize = 13.sp
+                    )
+                    Text(tr3("Scan the package QR or enter its full payload", "Сканируйте QR упаковки или вставьте полный код", "Gaplama QR koduny skanirläň ýa-da doly kody giriziň"), color = Navy, fontWeight = FontWeight.SemiBold)
+                    QrCameraScanner(Modifier.fillMaxWidth(), onCodeDetected = { groupPayload = it })
+                    OutlinedTextField(
+                        value = groupPayload,
+                        onValueChange = { groupPayload = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text(tr3("Group QR payload (TMG1|…)", "Полный групповой QR (TMG1|…)", "Topar QR (TMG1|…)")) },
+                        minLines = 2
+                    )
+                    Button(
+                        onClick = {
+                            scope.launch {
+                                busy = true; error = null; notice = null
+                                try {
+                                    if (parsedGroupToken.isBlank()) throw IllegalArgumentException("Для возврата целой упаковки нужен полный групповой QR-код TMG1.")
+                                    val result = api.createStockReturn(JsonObject().apply {
+                                        addProperty("group_token", parsedGroupToken)
+                                        addProperty("qr_payload", groupPayload.trim())
+                                    })
+                                    if (!result.isSuccessful) throw IllegalStateException(result.failureMessage("Не удалось оформить возврат упаковки"))
+                                    groupPayload = ""
+                                    notice = tr3("Package return request created.", "Заявка на возврат упаковки создана.", "Gaplamany gaýtarmak üçin arza döredildi.")
+                                    reload()
+                                } catch (e: Exception) { error = e.message }
+                                finally { busy = false }
+                            }
+                        },
+                        enabled = !busy && parsedGroupToken.isNotBlank(),
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text(tr3("Return intact package", "Вернуть целую упаковку", "Doly gaplamany gaýtar")) }
+
+                    Divider()
+                    Text(tr3("Return individual units", "Возврат отдельных единиц", "Aýratyn birlikleri gaýtarmak"), color = Navy, fontWeight = FontWeight.SemiBold)
+                    var productMenu by remember { mutableStateOf(false) }
+                    ExposedDropdownMenuBox(expanded = productMenu, onExpandedChange = { productMenu = !productMenu }) {
+                        val productName = products.firstOrNull { it.str("id") == selectedProduct }?.str("name").orEmpty()
+                        OutlinedTextField(
+                            value = productName, onValueChange = {}, readOnly = true,
+                            label = { Text(tr3("Product", "Товар", "Haryt")) },
+                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = productMenu) },
+                            modifier = Modifier.menuAnchor().fillMaxWidth()
+                        )
+                        ExposedDropdownMenu(expanded = productMenu, onDismissRequest = { productMenu = false }) {
+                            products.forEach { product ->
+                                DropdownMenuItem(
+                                    text = { Text(product.str("name").orEmpty()) },
+                                    onClick = { selectedProduct = product.str("id").orEmpty(); productMenu = false }
+                                )
+                            }
+                        }
+                    }
+                    OutlinedTextField(
+                        value = quantity, onValueChange = { quantity = it.filter(Char::isDigit).take(4) },
+                        label = { Text(tr3("Number of individual QR codes", "Количество отдельных QR-кодов", "Aýratyn QR kodlaryň sany")) },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.fillMaxWidth(), singleLine = true
+                    )
+                    Button(
+                        onClick = {
+                            scope.launch {
+                                busy = true; error = null; notice = null
+                                try {
+                                    val count = quantity.toIntOrNull() ?: 0
+                                    if (selectedProduct.isBlank() || count !in 1..5000) throw IllegalArgumentException("Укажите товар и количество от 1 до 5000.")
+                                    val result = api.createStockReturn(JsonObject().apply {
+                                        addProperty("product_id", selectedProduct)
+                                        addProperty("quantity", count)
+                                    })
+                                    if (!result.isSuccessful) throw IllegalStateException(result.failureMessage("Не удалось оформить возврат отдельных кодов"))
+                                    notice = tr3("Return request created.", "Заявка на возврат создана.", "Gaýtaryş arzasy döredildi.")
+                                    reload()
+                                } catch (e: Exception) { error = e.message }
+                                finally { busy = false }
+                            }
+                        },
+                        enabled = !busy && selectedProduct.isNotBlank() && (quantity.toIntOrNull() ?: 0) in 1..5000,
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text(tr3("Return individual codes", "Вернуть отдельные коды", "Aýratyn kodlary gaýtar")) }
+
+                    if (groups.isNotEmpty()) {
+                        Divider()
+                        Text(tr3("Packages currently in your stock", "Упаковки на вашем остатке", "Ammaryňyzdaky gaplamalar"), color = Navy, fontWeight = FontWeight.SemiBold)
+                        groups.forEach { group ->
+                            Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                                Column(Modifier.fillMaxWidth().padding(12.dp)) {
+                                    Text(group.str("product_name").orEmpty(), color = Navy, fontWeight = FontWeight.Bold)
+                                    Text("${group.str("total_count") ?: "—"} · ${group.str("status") ?: "—"}", color = Muted)
+                                    Text(tr3("Group token", "Групповой токен", "Topar tokeni") + ": ${group.str("token").orEmpty()}", color = Muted, fontSize = 12.sp)
+                                }
+                            }
+                        }
+                    }
+                }
+                else -> {
+                    Text(tr3("Movement history", "История движений", "Hereket taryhy"), color = Navy, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                    if (transfers.isEmpty()) Text(tr3("No stock movements yet.", "Движений товара пока нет.", "Haryt hereketi entek ýok."), color = Muted)
+                    transfers.forEach { item ->
+                        val itemRows = item.get("items")?.takeIf { it.isJsonArray }?.asJsonArray
+                        val direction = when {
+                            item.str("transfer_type") == "return" -> tr3("Return", "Возврат", "Gaýtaryş")
+                            item.str("recipient_id") == userId -> tr3("Incoming", "Поступление", "Giriş")
+                            else -> tr3("Outgoing", "Передача", "Çykyş")
+                        }
+                        Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                            Column(Modifier.fillMaxWidth().padding(13.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(direction, color = Navy, fontWeight = FontWeight.Bold)
+                                Text(statusLabel(item.str("status").orEmpty()), color = Muted)
+                                Text(tr3("Units", "Количество", "Mukdary") + ": ${itemRows?.size() ?: 0}", color = Muted)
+                                itemRows?.forEach { element ->
+                                    val row = runCatching { element.asJsonObject }.getOrNull()
+                                    Text("• " + (row?.str("product_name") ?: "Товар"), color = Navy, fontSize = 12.sp)
+                                }
+                                item.get("group_tokens")?.takeIf { it.isJsonArray }?.asJsonArray?.forEach {
+                                    Text(tr3("Group QR", "Групповой QR", "Topar QR") + ": " + it.asString, color = Muted, fontSize = 12.sp)
+                                }
+                            }
+                        }
+                    }
+                    Text(tr3("Outgoing transfers", "Отправленные передачи", "Iberilen geçirmeler"), color = Navy, fontWeight = FontWeight.SemiBold)
+                    if (outgoing.isEmpty()) Text(tr3("No outgoing transfers.", "Исходящих передач пока нет.", "Çykyş geçirmeleri ýok."), color = Muted)
+                    Text(tr3("Returns", "Возвраты", "Gaýtaryşlar") + ": ${returns.size}", color = Muted)
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun RetailSellerDashboard(
     profile: BusinessProfile?,
@@ -1428,6 +1730,7 @@ private fun RetailSellerDashboard(
     onLanguage: (String) -> Unit,
     onScan: () -> Unit,
     onSales: () -> Unit,
+    onStock: () -> Unit,
     onSettings: () -> Unit,
     onLogout: () -> Unit
 ) {
@@ -1479,7 +1782,13 @@ private fun RetailSellerDashboard(
                 )
                 NavigationBarItem(
                     selected = selectedTab == 3,
-                    onClick = { selectedTab = 3; onSettings() },
+                    onClick = { selectedTab = 3; onStock() },
+                    icon = { Icon(Icons.Default.Inventory2, contentDescription = null) },
+                    label = { Text("Склад") }
+                )
+                NavigationBarItem(
+                    selected = selectedTab == 4,
+                    onClick = { selectedTab = 4; onSettings() },
                     icon = { Icon(Icons.Default.Person, contentDescription = null) },
                     label = { Text("Профиль") }
                 )
