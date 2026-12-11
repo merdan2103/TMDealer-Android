@@ -4,6 +4,7 @@ import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import retrofit2.Response
 import retrofit2.http.Body
+import retrofit2.http.DELETE
 import retrofit2.http.GET
 import retrofit2.http.PATCH
 import retrofit2.http.POST
@@ -93,4 +94,52 @@ interface ApiService {
 
     @GET("api/v1/catalog/my-sales/")
     suspend fun sales(): Response<JsonArray>
+
+    @GET("api/v1/auth/applications/")
+    suspend fun registrationApplications(): Response<JsonArray>
+
+    @POST("api/v1/auth/applications/")
+    suspend fun createRegistrationApplication(@Body request: JsonObject): Response<JsonObject>
+
+    @PATCH("api/v1/auth/applications/{id}/")
+    suspend fun updateRegistrationApplication(@Path("id") id: String, @Body request: JsonObject): Response<JsonObject>
+
+    @GET("api/v1/catalog/products/")
+    suspend fun products(): Response<JsonArray>
+
+    @POST("api/v1/catalog/product-applications/")
+    suspend fun createProductApplication(@Body request: JsonObject): Response<JsonObject>
+
+    @GET("api/v1/catalog/product-applications/")
+    suspend fun productApplications(): Response<JsonArray>
+
+    @PATCH("api/v1/catalog/product-applications/{id}/")
+    suspend fun updateProductApplication(@Path("id") id: String, @Body request: JsonObject): Response<JsonObject>
+
+    @GET("api/v1/catalog/stock/groups/")
+    suspend fun stockGroups(): Response<JsonArray>
+
+    @POST("api/v1/catalog/stock/groups/")
+    suspend fun createStockGroup(@Body request: JsonObject): Response<JsonObject>
+
+    @GET("api/v1/catalog/stock/transfers/")
+    suspend fun stockTransfers(): Response<JsonArray>
+
+    @POST("api/v1/catalog/stock/transfers/")
+    suspend fun createStockTransfer(@Body request: JsonObject): Response<JsonObject>
+
+    @GET("api/v1/catalog/stock/recipients/")
+    suspend fun stockRecipients(): Response<JsonArray>
+
+    @POST("api/v1/catalog/stock/transfers/{id}/{decision}/")
+    suspend fun decideStockTransfer(@Path("id") id: String, @Path("decision") decision: String): Response<JsonObject>
+
+    @POST("api/v1/catalog/stock/returns/")
+    suspend fun createStockReturn(@Body request: JsonObject): Response<JsonObject>
+
+    @POST("api/v1/catalog/stock/groups/{token}/open/")
+    suspend fun openStockGroup(@Path("token") token: String, @Body request: JsonObject): Response<JsonObject>
+
+    @POST("api/v1/catalog/stock/groups/{token}/transfer/")
+    suspend fun transferStockGroup(@Path("token") token: String, @Body request: JsonObject): Response<JsonObject>
 }
