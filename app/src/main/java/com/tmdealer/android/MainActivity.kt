@@ -2579,6 +2579,8 @@ private fun BusinessDashboard(
                     val response = api.stockGroups()
                     if (!response.isSuccessful || response.body() == null) throw IllegalStateException(response.failureMessage("Не удалось загрузить склад"))
                     groups = jsonRows(response.body())
+                    val requests = api.productApplications()
+                    if (requests.isSuccessful) applications = jsonRows(requests.body())
                     val catalog = api.products()
                     if (catalog.isSuccessful) products = jsonRows(catalog.body())
                 }
@@ -2836,6 +2838,46 @@ private fun BusinessDashboard(
                         }
                     }
                 } else {
+                    Text("Заявки на регистрацию товаров", color = Navy, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    if (applications.isEmpty()) Text("Заявок пока нет", color = Muted)
+                    applications.forEach { item ->
+                        Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                            Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                Text(item.str("name").orEmpty(), color = Navy, fontWeight = FontWeight.Bold)
+                                Text("Количество QR: ${item.get("quantity")?.toString()?.trim('"') ?: "—"}", color = Muted)
+                                Text("Статус: ${statusLabel(item.str("status").orEmpty())}", color = Blue)
+                                item.str("review_comment")?.takeIf { it.isNotBlank() }?.let { Text("Комментарий: $it", color = Orange, fontSize = 12.sp) }
+                                if (item.str("status") == "revision_required") {
+                                    OutlinedButton(onClick = { showRevisionForm = item.str("id"); quantity = item.get("quantity")?.asInt?.toString() ?: "1" }) {
+                                        Text("Исправить заявку")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    showRevisionForm?.let { id ->
+                        Card(colors = CardDefaults.cardColors(containerColor = Color(0xFFEFF5FF))) {
+                            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("Исправление заявки", color = Navy, fontWeight = FontWeight.Bold)
+                                OutlinedTextField(quantity, { quantity = it.filter(Char::isDigit).take(4) }, label = { Text("Количество QR-кодов") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedButton(onClick = { showRevisionForm = null }) { Text("Отмена") }
+                                    Button(onClick = {
+                                        val count = quantity.toIntOrNull() ?: 0
+                                        if (count !in 1..5000) error = "Количество должно быть от 1 до 5000."
+                                        else runAction {
+                                            val response = api.updateProductApplication(id, JsonObject().apply { addProperty("quantity", count) })
+                                            if (!response.isSuccessful) throw IllegalStateException(response.failureMessage("Не удалось обновить заявку"))
+                                            showRevisionForm = null
+                                            notice = "Исправленная заявка отправлена повторно."
+                                            reload(2)
+                                        }
+                                    }, enabled = !busy) { Text("Отправить") }
+                                }
+                            }
+                        }
+                    }
+                    Divider()
                     Text("Складские упаковки", color = Navy, fontSize = 19.sp, fontWeight = FontWeight.Bold)
                     Button(onClick = { showGroupForm = !showGroupForm }, modifier = Modifier.fillMaxWidth()) {
                         Icon(Icons.Default.Add, null); Spacer(Modifier.width(6.dp))
