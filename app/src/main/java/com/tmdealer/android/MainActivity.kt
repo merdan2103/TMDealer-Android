@@ -181,8 +181,8 @@ private fun JsonObject.accountUser(): AccountUser {
 private fun JsonObject.str(name: String): String? =
     get(name)?.takeUnless { it.isJsonNull }?.let { runCatching { it.asString }.getOrNull() }
 
-// Android access is limited to User and approved Retail Seller accounts.
-// Pending applications do not change access. Approved Dealer/Manufacturer roles are web-only.
+// Business roles are enabled as independent mobile modules. The backend remains
+// authoritative for role grants and every protected operation.
 /**
  * QR labels encode a public verification URL, while the API expects only
  * product_codes.code_value (for example: TM-261201-8212CB1E6986502D).
@@ -205,8 +205,7 @@ private fun normalizeQrPayload(raw: String): String {
 }
 
 private fun isMobileAccountRole(role: String): Boolean =
-    role.trim().equals("buyer", ignoreCase = true) ||
-        role.trim().equals("retail_seller", ignoreCase = true)
+    role.trim().lowercase() in setOf("buyer", "retail_seller", "dealer", "manufacturer")
 
 private fun <T> Response<T>.failureMessage(fallback: String): String {
     val text = try { errorBody()?.string() } catch (_: Exception) { null }
@@ -362,7 +361,11 @@ private fun TMDealerApp(
                 }
                 user = restored
                 loadProfiles()
-                page = if (restored.role.equals("retail_seller", ignoreCase = true)) "seller" else "dashboard"
+                page = when (restored.role.lowercase()) {
+                    "retail_seller" -> "seller"
+                    "dealer", "manufacturer" -> "business"
+                    else -> "dashboard"
+                }
             } catch (e: Exception) {
                 globalError = e.message ?: "Нет соединения с сервером"
                 page = "session_error"
@@ -455,7 +458,11 @@ private fun TMDealerApp(
                                         user = account
                                         loadProfiles()
                                         backStack.clear()
-                                        page = if (account.role.equals("retail_seller", ignoreCase = true)) "seller" else "dashboard"
+                                        page = when (account.role.lowercase()) {
+                                            "retail_seller" -> "seller"
+                                            "dealer", "manufacturer" -> "business"
+                                            else -> "dashboard"
+                                        }
                                     } catch (e: Exception) {
                                         setError(e.message ?: "Не удалось выполнить вход")
                                     } finally {
@@ -542,6 +549,20 @@ private fun TMDealerApp(
                                 if (!refresh.isNullOrBlank()) {
                                     runCatching { api.logout(LogoutRequest(refresh)) }
                                 }
+                                clearSession()
+                            }
+                        }
+                    )
+                    "business" -> BusinessDashboard(
+                        user = user,
+                        api = api,
+                        language = language,
+                        onLanguage = ::setLanguage,
+                        onSettings = { navigate("account") },
+                        onLogout = {
+                            scope.launch {
+                                val refresh = ApiClient.refreshToken
+                                if (!refresh.isNullOrBlank()) runCatching { api.logout(LogoutRequest(refresh)) }
                                 clearSession()
                             }
                         }
@@ -1872,6 +1893,196 @@ private fun SessionErrorPage(message: String, onRetry: () -> Unit, onBack: () ->
         Text(message, color = Muted, textAlign = TextAlign.Center)
         Button(onClick = onRetry, modifier = Modifier.fillMaxWidth()) { Text("Повторить") }
         TextButton(onClick = onBack) { Text("Вернуться на главную") }
+    }
+}
+
+@Composable
+private fun BusinessDashboard(
+    user: AccountUser?,
+    api: ApiService,
+    language: String,
+    onLanguage: (String) -> Unit,
+    onSettings: () -> Unit,
+    onLogout: () -> Unit
+) {
+    val role = user?.role?.lowercase().orEmpty()
+    val isManufacturer = role == "manufacturer"
+    val roleTitle = if (isManufacturer) "Производитель" else "Дилер"
+    val tabs = if (isManufacturer) listOf("Обзор", "Мои товары", "Заявки QR", "Передачи", "Профиль")
+        else listOf("Обзор", "Мои товары", "Склад", "Передачи", "Профиль")
+    var selected by remember(user?.id) { mutableStateOf(0) }
+    var rows by remember { mutableStateOf<List<JsonObject>>(emptyList()) }
+    var profile by remember { mutableStateOf<JsonObject?>(null) }
+    var loading by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var notice by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+
+    suspend fun loadTab(tab: Int) {
+        loading = true
+        error = null
+        try {
+            val response = when (tab) {
+                1 -> api.products()
+                2 -> if (isManufacturer) api.productApplications() else api.stockGroups()
+                3 -> api.stockTransfers()
+                else -> null
+            }
+            if (response != null) {
+                val body = response.body()
+                if (!response.isSuccessful || body == null) {
+                    throw IllegalStateException(response.failureMessage("Не удалось загрузить раздел"))
+                }
+                rows = body.mapNotNull { runCatching { it.asJsonObject }.getOrNull() }
+            }
+            if (tab == 4) {
+                val result = api.retailSellerProfile()
+                if (!result.isSuccessful || result.body() == null) {
+                    throw IllegalStateException(result.failureMessage("Не удалось загрузить профиль"))
+                }
+                profile = result.body()
+            }
+        } catch (e: Exception) {
+            error = e.message ?: "Не удалось загрузить данные"
+        } finally {
+            loading = false
+        }
+    }
+
+    LaunchedEffect(selected, user?.id) { loadTab(selected) }
+
+    Scaffold(
+        bottomBar = {
+            NavigationBar(containerColor = Color.White) {
+                tabs.forEachIndexed { index, label ->
+                    NavigationBarItem(
+                        selected = selected == index,
+                        onClick = { selected = index },
+                        icon = {
+                            Icon(
+                                when (index) {
+                                    0 -> Icons.Default.Home
+                                    1 -> Icons.Default.Inventory2
+                                    2 -> Icons.Default.QrCode
+                                    3 -> Icons.Default.LocalShipping
+                                    else -> Icons.Default.Person
+                                },
+                                contentDescription = null
+                            )
+                        },
+                        label = { Text(label, maxLines = 1) }
+                    )
+                }
+            }
+        }
+    ) { padding ->
+        Column(
+            Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState())
+                .padding(horizontal = 18.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                BrandLogo()
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    LanguagePicker(language, onLanguage)
+                    IconButton(onClick = onSettings) { Icon(Icons.Default.Person, contentDescription = "Profile settings") }
+                    IconButton(onClick = onLogout) { Icon(Icons.Default.Logout, contentDescription = "Sign out") }
+                }
+            }
+            Text("Кабинет: $roleTitle", color = Navy, fontSize = 25.sp, fontWeight = FontWeight.Bold)
+            Text(user?.fullName.orEmpty(), color = Muted)
+            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            notice?.let { Text(it, color = Teal) }
+            if (loading) {
+                CircularProgressIndicator()
+            } else when (selected) {
+                0 -> {
+                    Text(if (isManufacturer) "Рабочее пространство производителя" else "Рабочее пространство дилера",
+                        color = Navy, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
+                    DashboardAction(Icons.Default.Inventory2, "Мои товары", "Каталог и доступные товары") { selected = 1 }
+                    if (isManufacturer) {
+                        DashboardAction(Icons.Default.QrCode, "Заявки QR", "Заявки на генерацию QR-кодов") { selected = 2 }
+                    } else {
+                        DashboardAction(Icons.Default.Warehouse, "Склад", "Упаковки и доступные остатки") { selected = 2 }
+                    }
+                    DashboardAction(Icons.Default.LocalShipping, "Передачи", "Отправленные и входящие передачи товара") { selected = 3 }
+                }
+                1 -> {
+                    Text("Каталог товаров", color = Navy, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                    if (rows.isEmpty()) Text("Товары не найдены", color = Muted)
+                    rows.forEach { item ->
+                        Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                            Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(item.str("name") ?: item.str("product_name") ?: "Товар", color = Navy, fontWeight = FontWeight.Bold)
+                                Text(item.str("brand").orEmpty(), color = Muted, fontSize = 12.sp)
+                                Text("ID: ${item.str("id").orEmpty()}", color = Muted, fontSize = 11.sp)
+                            }
+                        }
+                    }
+                }
+                2 -> {
+                    Text(tabs[2], color = Navy, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                    if (rows.isEmpty()) Text("Записей пока нет", color = Muted)
+                    rows.forEach { item ->
+                        Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                            Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                Text(item.str("product_name") ?: item.str("name") ?: item.str("token") ?: "Запись", color = Navy, fontWeight = FontWeight.Bold)
+                                Text("Статус: ${item.str("status") ?: "—"}", color = Muted)
+                                Text("Количество: ${item.str("available_count") ?: item.str("quantity") ?: item.str("total_count") ?: "—"}", color = Muted)
+                            }
+                        }
+                    }
+                }
+                3 -> {
+                    Text("Передачи товара", color = Navy, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                    if (rows.isEmpty()) Text("Передач пока нет", color = Muted)
+                    rows.forEach { item ->
+                        val id = item.str("id").orEmpty()
+                        val status = item.str("status").orEmpty()
+                        Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                            Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                                Text("Передача $id", color = Navy, fontWeight = FontWeight.Bold)
+                                Text("Статус: $status", color = Muted)
+                                Text("Позиций: ${item.get("items")?.asJsonArray?.size() ?: 0}", color = Muted)
+                                if (status == "pending" && item.str("recipient_id") == user?.id) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Button(onClick = {
+                                            scope.launch {
+                                                try {
+                                                    val result = api.decideStockTransfer(id, "confirm")
+                                                    if (!result.isSuccessful) throw IllegalStateException(result.failureMessage("Не удалось подтвердить приёмку"))
+                                                    notice = "Приёмка подтверждена. Остатки обновлены сервером."
+                                                    loadTab(3)
+                                                } catch (e: Exception) { error = e.message }
+                                            }
+                                        }) { Text("Принять") }
+                                        OutlinedButton(onClick = {
+                                            scope.launch {
+                                                try {
+                                                    val result = api.decideStockTransfer(id, "reject")
+                                                    if (!result.isSuccessful) throw IllegalStateException(result.failureMessage("Не удалось отклонить передачу"))
+                                                    notice = "Передача отклонена."
+                                                    loadTab(3)
+                                                } catch (e: Exception) { error = e.message }
+                                            }
+                                        }) { Text("Отклонить") }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                4 -> {
+                    Text("Профиль компании", color = Navy, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                    listOf("company_name" to "Компания", "country" to "Страна", "city" to "Город",
+                        "contact_person" to "Контактное лицо", "contact_position" to "Должность",
+                        "work_email" to "Рабочий Email", "phone" to "Телефон", "website" to "Сайт").forEach { (key, label) ->
+                        AccountReadOnlyField(label, profile?.str(key).orEmpty())
+                    }
+                    Text("Редактирование профиля компании будет добавлено в следующем проходе.", color = Muted, fontSize = 12.sp)
+                }
+            }
+        }
     }
 }
 
