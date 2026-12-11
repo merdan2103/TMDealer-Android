@@ -3,11 +3,15 @@ package com.tmdealer.android.data
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.google.gson.JsonElement
+import okhttp3.MultipartBody
+import okhttp3.RequestBody
 import okhttp3.ResponseBody
 import retrofit2.Response
 import retrofit2.http.Body
 import retrofit2.http.DELETE
 import retrofit2.http.GET
+import retrofit2.http.Multipart
+import retrofit2.http.Part
 import retrofit2.http.PATCH
 import retrofit2.http.POST
 import retrofit2.http.Path
@@ -111,6 +115,19 @@ interface ApiService {
 
     @POST("api/v1/catalog/product-applications/")
     suspend fun createProductApplication(@Body request: JsonObject): Response<JsonObject>
+
+    @Multipart
+    @POST("api/v1/catalog/product-applications/")
+    suspend fun createProductApplicationWithImage(
+        @Part("name") name: RequestBody,
+        @Part("brand") brand: RequestBody,
+        @Part("model") model: RequestBody,
+        @Part("category") category: RequestBody,
+        @Part("description") description: RequestBody,
+        @Part("gtin") gtin: RequestBody,
+        @Part("quantity") quantity: RequestBody,
+        @Part image: MultipartBody.Part?
+    ): Response<JsonObject>
 
     @GET("api/v1/catalog/product-applications/")
     suspend fun productApplications(): Response<JsonArray>
