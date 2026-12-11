@@ -1030,39 +1030,77 @@ private fun UserDashboard(
     onSettings: () -> Unit,
     onLogout: () -> Unit
 ) {
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 22.dp, vertical = 18.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            BrandLogo()
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                LanguagePicker(language, onLanguage)
-                IconButton(onClick = onSettings) { Icon(Icons.Default.Person, "Account settings", tint = Navy, modifier = Modifier.size(25.dp)) }
-                IconButton(onClick = onLogout) { Icon(Icons.Default.Logout, "Sign out", tint = Navy, modifier = Modifier.size(25.dp)) }
+    var selectedTab by remember { mutableStateOf(0) }
+    val buyerTabs = listOf("Обзор", "Проверка QR", "Мои покупки", "Профиль")
+    Scaffold(
+        bottomBar = {
+            NavigationBar(containerColor = Color.White) {
+                NavigationBarItem(
+                    selected = selectedTab == 0,
+                    onClick = { selectedTab = 0 },
+                    icon = { Icon(Icons.Default.Person, contentDescription = null) },
+                    label = { Text("Главная") }
+                )
+                NavigationBarItem(
+                    selected = selectedTab == 1,
+                    onClick = { selectedTab = 1; onScan() },
+                    icon = { Icon(Icons.Default.QrCodeScanner, contentDescription = null) },
+                    label = { Text("QR-проверка") }
+                )
+                NavigationBarItem(
+                    selected = selectedTab == 2,
+                    onClick = { selectedTab = 2; onPurchases() },
+                    icon = { Icon(Icons.Default.History, contentDescription = null) },
+                    label = { Text("Покупки") }
+                )
+                NavigationBarItem(
+                    selected = selectedTab == 3,
+                    onClick = { selectedTab = 3; onSettings() },
+                    icon = { Icon(Icons.Default.Person, contentDescription = null) },
+                    label = { Text("Профиль") }
+                )
             }
         }
-        Text(tr(language, "Welcome to TMDealer"), color = Navy, fontSize = 27.sp, lineHeight = 31.sp, fontWeight = FontWeight.ExtraBold)
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(user?.fullName ?: user?.username ?: "TMDealer", color = Muted, fontSize = 16.sp)
-            val displayRole = if (profiles.any { it.profileType.equals("retail_seller", ignoreCase = true) && it.status.equals("approved", ignoreCase = true) }) {
-                tr(language, "Retail Seller role")
-            } else {
-                tr(language, "User role")
-            }
-            Text("· $displayRole", color = Blue, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-        }
-        Surface(color = Color.White, shape = RoundedCornerShape(20.dp), shadowElevation = 1.dp) {
-            Row(Modifier.fillMaxWidth().padding(17.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.Person, null, tint = Blue, modifier = Modifier.size(34.dp))
-                Spacer(Modifier.width(14.dp))
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(user?.email ?: "", color = Navy, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                    Text(tr(language, "Customer account"), color = Muted, fontSize = 12.sp)
+    ) { innerPadding ->
+        Column(
+            Modifier.fillMaxSize().padding(innerPadding)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 22.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                BrandLogo()
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    LanguagePicker(language, onLanguage)
+                    IconButton(onClick = onLogout) {
+                        Icon(Icons.Default.Logout, "Sign out", tint = Navy)
+                    }
                 }
             }
+            Text("Добро пожаловать, ${user?.fullName?.ifBlank { user.email } ?: "TMDealer"}",
+                color = Navy, fontSize = 25.sp, lineHeight = 30.sp, fontWeight = FontWeight.ExtraBold)
+            Surface(color = Color.White, shape = RoundedCornerShape(18.dp), shadowElevation = 1.dp) {
+                Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Person, null, tint = Blue, modifier = Modifier.size(34.dp))
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(user?.email.orEmpty(), color = Navy, fontWeight = FontWeight.Bold)
+                        Text(tr(language, "User role"), color = Muted, fontSize = 12.sp)
+                    }
+                }
+            }
+            Text("Ваши возможности", color = Navy, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+            DashboardAction(Icons.Default.QrCodeScanner, "Проверить товар",
+                "Отсканируйте QR-код и получите доступную информацию о товаре", onScan)
+            DashboardAction(Icons.Default.History, "Мои покупки",
+                "Товары, покупку которых вы подтвердили в своём аккаунте", onPurchases)
+            Text("Подтверждение покупки доступно только для зарегистрированной на ваш аккаунт продажи, ожидающей подтверждения.",
+                color = Muted, fontSize = 12.sp, lineHeight = 17.sp)
         }
-        Text("Сканируйте QR-код товара для проверки информации и подлинности.", color = Muted, fontSize = 15.sp, lineHeight = 23.sp)
-        DashboardAction(Icons.Default.QrCodeScanner, tr(language, "Scan QR Code"), tr(language, "Verify a product"), onScan)
-        DashboardAction(Icons.Default.History, tr(language, "My purchases"), tr(language, "View products you confirmed buying"), onPurchases)
     }
 }
 
@@ -1082,6 +1120,7 @@ private fun RetailSellerDashboard(
     var pendingSales by remember { mutableStateOf(0) }
     var statsLoading by remember { mutableStateOf(true) }
     var statsError by remember { mutableStateOf<String?>(null) }
+    var selectedTab by remember { mutableStateOf(0) }
 
     LaunchedEffect(Unit) {
         try {
@@ -1101,31 +1140,77 @@ private fun RetailSellerDashboard(
         }
     }
 
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(22.dp), verticalArrangement = Arrangement.spacedBy(15.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            BrandLogo()
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                LanguagePicker(language, onLanguage)
-                IconButton(onClick = onSettings) { Icon(Icons.Default.Person, "Account settings", tint = Navy) }
-                IconButton(onClick = onLogout) { Icon(Icons.Default.Logout, "Sign out", tint = Navy) }
+    Scaffold(
+        bottomBar = {
+            NavigationBar(containerColor = Color.White) {
+                NavigationBarItem(
+                    selected = selectedTab == 0,
+                    onClick = { selectedTab = 0 },
+                    icon = { Icon(Icons.Default.Person, contentDescription = null) },
+                    label = { Text("Обзор") }
+                )
+                NavigationBarItem(
+                    selected = selectedTab == 1,
+                    onClick = { selectedTab = 1; onScan() },
+                    icon = { Icon(Icons.Default.QrCodeScanner, contentDescription = null) },
+                    label = { Text("Продажа") }
+                )
+                NavigationBarItem(
+                    selected = selectedTab == 2,
+                    onClick = { selectedTab = 2; onSales() },
+                    icon = { Icon(Icons.Default.History, contentDescription = null) },
+                    label = { Text("История") }
+                )
+                NavigationBarItem(
+                    selected = selectedTab == 3,
+                    onClick = { selectedTab = 3; onSettings() },
+                    icon = { Icon(Icons.Default.Person, contentDescription = null) },
+                    label = { Text("Профиль") }
+                )
             }
         }
-        Text(tr(language, "Retail Seller workspace"), color = Navy, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold)
-        Text(profile?.companyName.orEmpty(), color = Muted)
-        Text("Статистика продаж", color = Navy, fontWeight = FontWeight.Bold, fontSize = 18.sp)
-        if (statsLoading) {
-            CircularProgressIndicator(Modifier.size(22.dp))
-        } else if (statsError != null) {
-            Text(statsError!!, color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
-        } else {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                SellerMetricCard("Всего", totalSales.toString(), Modifier.weight(1f))
-                SellerMetricCard("Завершено", completedSales.toString(), Modifier.weight(1f))
-                SellerMetricCard("Ожидает", pendingSales.toString(), Modifier.weight(1f))
+    ) { innerPadding ->
+        Column(
+            Modifier.fillMaxSize().padding(innerPadding)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 22.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(15.dp)
+        ) {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                BrandLogo()
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    LanguagePicker(language, onLanguage)
+                    IconButton(onClick = onLogout) {
+                        Icon(Icons.Default.Logout, "Sign out", tint = Navy)
+                    }
+                }
             }
+            Text("Кабинет продавца", color = Navy, fontSize = 25.sp, fontWeight = FontWeight.ExtraBold)
+            Text(profile?.companyName.orEmpty(), color = Muted)
+            Text("Показатели продаж", color = Navy, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+            if (statsLoading) {
+                CircularProgressIndicator(Modifier.size(22.dp))
+            } else if (statsError != null) {
+                Text(statsError!!, color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
+            } else {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SellerMetricCard("Всего", totalSales.toString(), Modifier.weight(1f))
+                    SellerMetricCard("Завершено", completedSales.toString(), Modifier.weight(1f))
+                    SellerMetricCard("Ожидает", pendingSales.toString(), Modifier.weight(1f))
+                }
+            }
+            Text("Рабочие операции", color = Navy, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            DashboardAction(Icons.Default.QrCodeScanner, "Зарегистрировать продажу",
+                "Сканируйте QR товара, находящегося на вашем остатке", onScan)
+            DashboardAction(Icons.Default.History, "История продаж",
+                "Все продажи: завершённые и ожидающие подтверждения", onSales)
+            Text("Регистрация продажи доступна только для QR-кода, закреплённого за вашим остатком. Передача и управление складом выполняются в веб-кабинете.",
+                color = Muted, fontSize = 12.sp, lineHeight = 17.sp)
         }
-        DashboardAction(Icons.Default.QrCodeScanner, tr(language, "Register Sale"), "Проверить QR-код и зарегистрировать продажу", onScan)
-        DashboardAction(Icons.Default.History, "История продаж", "Зарегистрированные продажи этого продавца", onSales)
     }
 }
 
