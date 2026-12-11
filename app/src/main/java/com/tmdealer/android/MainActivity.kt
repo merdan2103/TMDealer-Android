@@ -3051,6 +3051,7 @@ private fun BusinessDashboard(
 
 @Composable
 private fun PackageQrLabel(api: ApiService, token: String, payload: String) {
+    val context = LocalContext.current
     var bitmap by remember(token) { mutableStateOf<android.graphics.Bitmap?>(null) }
     var loading by remember(token) { mutableStateOf(true) }
     var error by remember(token) { mutableStateOf<String?>(null) }
@@ -3094,9 +3095,8 @@ private fun PackageQrLabel(api: ApiService, token: String, payload: String) {
             error?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp) }
             Text("Код упаковки: $token", color = Muted, fontSize = 11.sp)
             if (payload.isNotBlank()) {
-                TextButton(onClick = { 
-                    val clipboard = android.content.Context.CLIPBOARD_SERVICE
-                    val manager = androidx.compose.ui.platform.LocalContext.current.getSystemService(clipboard) as android.content.ClipboardManager
+                TextButton(onClick = {
+                    val manager = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
                     manager.setPrimaryClip(android.content.ClipData.newPlainText("TMDealer package QR", payload))
                 }) { Text("Копировать полный QR-код") }
             }
