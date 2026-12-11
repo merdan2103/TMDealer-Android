@@ -1,7 +1,6 @@
 package com.tmdealer.android
 
 import android.content.Context
-import android.database.Cursor
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.OpenableColumns
