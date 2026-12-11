@@ -2536,6 +2536,7 @@ private fun BusinessDashboard(
     var quantity by remember { mutableStateOf("1") }
     var selectedProductId by remember { mutableStateOf("") }
     var groupToken by remember { mutableStateOf("") }
+    var groupQrPayload by remember { mutableStateOf("") }
     var recipientId by remember { mutableStateOf("") }
     var recipientMenu by remember { mutableStateOf(false) }
     var productMenu by remember { mutableStateOf(false) }
@@ -2574,8 +2575,14 @@ private fun BusinessDashboard(
                     val response = api.stockGroups()
                     if (!response.isSuccessful || response.body() == null) throw IllegalStateException(response.failureMessage("Не удалось загрузить склад"))
                     groups = jsonRows(response.body())
+                    val catalog = api.products()
+                    if (catalog.isSuccessful) products = jsonRows(catalog.body())
                 }
                 3 -> {
+                    if (products.isEmpty()) {
+                        val catalog = api.products()
+                        if (catalog.isSuccessful) products = jsonRows(catalog.body())
+                    }
                     val response = api.stockTransfers()
                     if (!response.isSuccessful || response.body() == null) throw IllegalStateException(response.failureMessage("Не удалось загрузить передачи"))
                     transfers = jsonRows(response.body())
@@ -2789,7 +2796,8 @@ private fun BusinessDashboard(
                                         val payload = JsonObject().apply { addProperty("product_id", selectedProductId); addProperty("quantity", count) }
                                         val response = api.createStockGroup(payload)
                                         if (!response.isSuccessful || response.body() == null) throw IllegalStateException(response.failureMessage("Не удалось создать упаковку"))
-                                        groupToken = response.body()!!.str("qr_payload") ?: response.body()!!.str("token").orEmpty()
+                                        groupToken = response.body()!!.str("token").orEmpty()
+                                        groupQrPayload = response.body()!!.str("qr_payload").orEmpty()
                                         showGroupForm = false
                                         notice = "Упаковка создана. QR-данные готовы для передачи/печати."
                                         reload(2)
@@ -2806,16 +2814,20 @@ private fun BusinessDashboard(
                                 Text("Всего: ${item.get("total_count")?.toString() ?: "—"} • Доступно: ${item.get("available_count")?.toString() ?: "—"}", color = Muted)
                                 Text("Статус: ${item.str("status").orEmpty()}", color = Muted)
                                 Text("QR: ${item.str("token").orEmpty()}", color = Blue, fontSize = 11.sp)
-                                TextButton(onClick = { groupToken = item.str("token").orEmpty(); showTransferForm = true; selected = 3 }) { Text("Передать упаковку") }
+                                TextButton(onClick = {
+                                    groupToken = item.str("token").orEmpty()
+                                    groupQrPayload = item.str("qr_payload").orEmpty()
+                                    showTransferForm = true
+                                    selected = 3
+                                }) { Text("Передать упаковку") }
                             }
                         }
                     }
                     if (groupToken.isNotBlank()) {
                         Card(colors = CardDefaults.cardColors(containerColor = Color(0xFFEFF5FF))) {
                             Column(Modifier.padding(12.dp)) {
-                                Text("QR payload / token", color = Navy, fontWeight = FontWeight.Bold)
-                                Text(groupToken, color = Blue, fontSize = 11.sp)
-                                TextButton(onClick = { GenUI.copy(groupToken) }) { Text("Копировать") }
+                                Text("QR payload", color = Navy, fontWeight = FontWeight.Bold)
+                                Text(groupQrPayload.ifBlank { groupToken }, color = Blue, fontSize = 11.sp)
                             }
                         }
                     }
@@ -2857,7 +2869,10 @@ private fun BusinessDashboard(
                                     if (recipientId.isBlank()) error = "Выберите получателя."
                                     else runAction {
                                         val response = if (groupToken.isNotBlank()) {
-                                            api.transferStockGroup(groupToken, JsonObject().apply { addProperty("recipient_id", recipientId) })
+                                            api.transferStockGroup(groupToken, JsonObject().apply {
+                                                addProperty("recipient_id", recipientId)
+                                                addProperty("qr_payload", groupQrPayload)
+                                            })
                                         } else {
                                             val count = quantity.toIntOrNull() ?: 0
                                             if (selectedProductId.isBlank() || count !in 1..5000) throw IllegalArgumentException("Выберите товар и количество от 1 до 5000.")
