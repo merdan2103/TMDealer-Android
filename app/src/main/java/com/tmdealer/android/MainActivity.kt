@@ -2571,6 +2571,10 @@ private fun BusinessDashboard(
                     val response = api.productApplications()
                     if (!response.isSuccessful || response.body() == null) throw IllegalStateException(response.failureMessage("Не удалось загрузить заявки"))
                     applications = jsonRows(response.body())
+                    val stock = api.stockGroups()
+                    if (stock.isSuccessful) groups = jsonRows(stock.body())
+                    val catalog = api.products()
+                    if (catalog.isSuccessful) products = jsonRows(catalog.body())
                 } else {
                     val response = api.stockGroups()
                     if (!response.isSuccessful || response.body() == null) throw IllegalStateException(response.failureMessage("Не удалось загрузить склад"))
@@ -2731,6 +2735,7 @@ private fun BusinessDashboard(
                 }
                 2 -> if (isManufacturer) {
                     Text("Заявки на товары и QR", color = Navy, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                    Text("Заявки на регистрацию товаров", color = Navy, fontWeight = FontWeight.SemiBold)
                     if (applications.isEmpty()) Text("Заявок пока нет", color = Muted)
                     applications.forEach { item ->
                         val id = item.str("id").orEmpty()
@@ -2745,6 +2750,65 @@ private fun BusinessDashboard(
                                         Text("Исправить заявку")
                                     }
                                 }
+                            }
+                        }
+                    }
+                    Divider()
+                    Text("Складские упаковки", color = Navy, fontWeight = FontWeight.SemiBold)
+                    Button(onClick = { showGroupForm = !showGroupForm }, modifier = Modifier.fillMaxWidth()) {
+                        Icon(Icons.Default.Add, null); Spacer(Modifier.width(6.dp))
+                        Text(if (showGroupForm) "Закрыть" else "Создать упаковку из QR-кодов")
+                    }
+                    if (showGroupForm) {
+                        Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                            Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Box {
+                                    OutlinedButton(onClick = { productMenu = true }, modifier = Modifier.fillMaxWidth()) {
+                                        Text(products.firstOrNull { it.str("id") == selectedProductId }?.str("name") ?: "Выберите товар")
+                                    }
+                                    DropdownMenu(expanded = productMenu, onDismissRequest = { productMenu = false }) {
+                                        products.forEach { p -> DropdownMenuItem(text = { Text(p.str("name").orEmpty()) }, onClick = { selectedProductId = p.str("id").orEmpty(); productMenu = false }) }
+                                    }
+                                }
+                                OutlinedTextField(quantity, { quantity = it.filter(Char::isDigit).take(4) }, label = { Text("Количество QR-кодов (1–5000)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                                Button(onClick = {
+                                    val count = quantity.toIntOrNull() ?: 0
+                                    if (selectedProductId.isBlank() || count !in 1..5000) error = "Выберите товар и количество от 1 до 5000."
+                                    else runAction {
+                                        val payload = JsonObject().apply { addProperty("product_id", selectedProductId); addProperty("quantity", count) }
+                                        val response = api.createStockGroup(payload)
+                                        if (!response.isSuccessful || response.body() == null) throw IllegalStateException(response.failureMessage("Не удалось создать упаковку"))
+                                        groupToken = response.body()!!.str("token").orEmpty()
+                                        groupQrPayload = response.body()!!.str("qr_payload").orEmpty()
+                                        showGroupForm = false
+                                        notice = "Упаковка создана. QR-данные готовы."
+                                        reload(2)
+                                    }
+                                }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("Создать упаковку") }
+                            }
+                        }
+                    }
+                    if (groups.isEmpty()) Text("Упаковок пока нет", color = Muted)
+                    groups.forEach { item ->
+                        Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                            Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                Text(item.str("product_name").orEmpty(), color = Navy, fontWeight = FontWeight.Bold)
+                                Text("Всего: ${item.get("total_count")?.toString() ?: "—"} • Доступно: ${item.get("available_count")?.toString() ?: "—"}", color = Muted)
+                                Text("QR: ${item.str("token").orEmpty()}", color = Blue, fontSize = 11.sp)
+                                TextButton(onClick = {
+                                    groupToken = item.str("token").orEmpty()
+                                    groupQrPayload = item.str("qr_payload").orEmpty()
+                                    showTransferForm = true
+                                    selected = 3
+                                }) { Text("Передать упаковку") }
+                            }
+                        }
+                    }
+                    if (groupQrPayload.isNotBlank()) {
+                        Card(colors = CardDefaults.cardColors(containerColor = Color(0xFFEFF5FF))) {
+                            Column(Modifier.padding(12.dp)) {
+                                Text("QR payload", color = Navy, fontWeight = FontWeight.Bold)
+                                Text(groupQrPayload, color = Blue, fontSize = 11.sp)
                             }
                         }
                     }
