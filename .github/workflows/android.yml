@@ -5,6 +5,7 @@ on:
     branches:
       - main
       - django-api-migration
+      - feature/**
   pull_request:
     branches:
       - main
