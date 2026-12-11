@@ -3,6 +3,7 @@ package com.tmdealer.android.data
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.google.gson.JsonElement
+import okhttp3.ResponseBody
 import retrofit2.Response
 import retrofit2.http.Body
 import retrofit2.http.DELETE
@@ -119,6 +120,9 @@ interface ApiService {
 
     @GET("api/v1/catalog/stock/groups/")
     suspend fun stockGroups(): Response<JsonArray>
+
+    @GET("api/v1/catalog/stock/groups/{token}/qr/")
+    suspend fun stockGroupQr(@Path("token") token: String): Response<ResponseBody>
 
     @POST("api/v1/catalog/stock/groups/")
     suspend fun createStockGroup(@Body request: JsonObject): Response<JsonObject>
