@@ -1,5 +1,6 @@
 package com.tmdealer.android
 
+import android.graphics.BitmapFactory
 import android.graphics.Color as AndroidColor
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -36,6 +37,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -1836,7 +1838,9 @@ private fun RetailSellerDashboard(
                 "Сканируйте QR товара, находящегося на вашем остатке", onScan)
             DashboardAction(Icons.Default.History, "История продаж",
                 "Все продажи: завершённые и ожидающие подтверждения", onSales)
-            Text("Регистрация продажи доступна только для QR-кода, закреплённого за вашим остатком. Передача и управление складом выполняются в веб-кабинете.",
+            DashboardAction(Icons.Default.Inventory2, "Приёмка и склад",
+                "Примите поступивший товар, верните непроданный поставщику и просмотрите историю движений", onStock)
+            Text("Продажу можно зарегистрировать только для QR-кода, закреплённого за вашим остатком. Отчёты и аудит доступны в веб-кабинете.",
                 color = Muted, fontSize = 12.sp, lineHeight = 17.sp)
         }
     }
@@ -2807,13 +2811,8 @@ private fun BusinessDashboard(
                             }
                         }
                     }
-                    if (groupQrPayload.isNotBlank()) {
-                        Card(colors = CardDefaults.cardColors(containerColor = Color(0xFFEFF5FF))) {
-                            Column(Modifier.padding(12.dp)) {
-                                Text("QR payload", color = Navy, fontWeight = FontWeight.Bold)
-                                Text(groupQrPayload, color = Blue, fontSize = 11.sp)
-                            }
-                        }
+                    if (groupToken.isNotBlank()) {
+                        PackageQrLabel(api = api, token = groupToken, payload = groupQrPayload)
                     }
                     showRevisionForm?.let { id ->
                         Card(colors = CardDefaults.cardColors(containerColor = Color(0xFFEFF5FF))) {
@@ -3045,6 +3044,61 @@ private fun BusinessDashboard(
                         reload(4)
                     } }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("Сохранить профиль") }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PackageQrLabel(api: ApiService, token: String, payload: String) {
+    var bitmap by remember(token) { mutableStateOf<android.graphics.Bitmap?>(null) }
+    var loading by remember(token) { mutableStateOf(true) }
+    var error by remember(token) { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(token) {
+        loading = true
+        error = null
+        bitmap = null
+        try {
+            val response = api.stockGroupQr(token)
+            if (!response.isSuccessful) {
+                val message = runCatching { response.errorBody()?.string() }.getOrNull()
+                throw IllegalStateException(message?.takeIf { it.isNotBlank() } ?: "Не удалось получить QR-этикетку (HTTP ${response.code()}).")
+            }
+            val bytes = response.body()?.bytes() ?: throw IllegalStateException("Сервер не вернул изображение QR.")
+            bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                ?: throw IllegalStateException("Не удалось обработать QR-изображение.")
+        } catch (e: Exception) {
+            error = e.message ?: "Не удалось загрузить QR-этикетку."
+        } finally {
+            loading = false
+        }
+    }
+
+    Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
+        Column(
+            Modifier.fillMaxWidth().padding(14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text("QR-этикетка упаковки", color = Navy, fontWeight = FontWeight.Bold)
+            if (loading) CircularProgressIndicator()
+            bitmap?.let {
+                Image(
+                    bitmap = it.asImageBitmap(),
+                    contentDescription = "QR-код упаковки",
+                    modifier = Modifier.size(240.dp),
+                    contentScale = ContentScale.Fit
+                )
+            }
+            error?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp) }
+            Text("Код упаковки: $token", color = Muted, fontSize = 11.sp)
+            if (payload.isNotBlank()) {
+                TextButton(onClick = { 
+                    val clipboard = android.content.Context.CLIPBOARD_SERVICE
+                    val manager = androidx.compose.ui.platform.LocalContext.current.getSystemService(clipboard) as android.content.ClipboardManager
+                    manager.setPrimaryClip(android.content.ClipData.newPlainText("TMDealer package QR", payload))
+                }) { Text("Копировать полный QR-код") }
             }
         }
     }
