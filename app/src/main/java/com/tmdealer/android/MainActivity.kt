@@ -148,7 +148,10 @@ data class AccountUser(
     val email: String,
     val role: String,
     val phone: String = "",
-    val emailVerified: Boolean = false
+    val emailVerified: Boolean = false,
+    val firstName: String = "",
+    val lastName: String = "",
+    val phoneVerified: Boolean = false
 )
 
 data class BusinessProfile(
@@ -168,7 +171,10 @@ private fun JsonObject.accountUser(): AccountUser {
         email = str("email").orEmpty(),
         role = str("role") ?: "buyer",
         phone = str("phone").orEmpty(),
-        emailVerified = get("email_verified")?.asBoolean ?: false
+        emailVerified = get("email_verified")?.asBoolean ?: false,
+        firstName = firstName,
+        lastName = lastName,
+        phoneVerified = get("phone_verified")?.asBoolean ?: false
     )
 }
 
@@ -1031,7 +1037,6 @@ private fun UserDashboard(
     onLogout: () -> Unit
 ) {
     var selectedTab by remember { mutableStateOf(0) }
-    val buyerTabs = listOf("Обзор", "Проверка QR", "Мои покупки", "Профиль")
     Scaffold(
         bottomBar = {
             NavigationBar(containerColor = Color.White) {
@@ -1599,8 +1604,8 @@ private fun AccountSettingsPage(
     user: AccountUser?,
     onBack: () -> Unit
 ) {
-    var firstName by remember { mutableStateOf(user?.fullName?.substringBefore(" ").orEmpty()) }
-    var lastName by remember { mutableStateOf(user?.fullName?.substringAfter(" ", "").orEmpty()) }
+    var firstName by remember(user?.id) { mutableStateOf(user?.firstName.orEmpty()) }
+    var lastName by remember(user?.id) { mutableStateOf(user?.lastName.orEmpty()) }
     var accountPhone by remember { mutableStateOf(user?.phone.orEmpty()) }
     var newEmail by remember { mutableStateOf("") }
     var smsCode by remember { mutableStateOf("") }
@@ -1616,7 +1621,6 @@ private fun AccountSettingsPage(
     var saving by remember { mutableStateOf(false) }
     var sendingSms by remember { mutableStateOf(false) }
     var confirmingSms by remember { mutableStateOf(false) }
-    var sendingEmail by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var notice by remember { mutableStateOf<String?>(null) }
     var smsRequested by remember { mutableStateOf(false) }
@@ -1727,7 +1731,7 @@ private fun AccountSettingsPage(
             Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 Text("Номер телефона", color = Navy, fontWeight = FontWeight.Bold, fontSize = 18.sp)
                 AccountReadOnlyField("Подключённый номер", accountPhone)
-                AccountReadOnlyField("Статус", if (user?.phone?.isNotBlank() == true) "Проверьте подтверждение в аккаунте" else "Не указан")
+                AccountReadOnlyField("Статус", if (user?.phoneVerified == true) "Подтверждён" else "Не подтверждён")
                 OutlinedTextField(accountPhone, { accountPhone = it }, modifier = Modifier.fillMaxWidth(),
                     label = { Text("Номер телефона") }, singleLine = true)
                 Button(
