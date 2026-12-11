@@ -1599,18 +1599,27 @@ private fun AccountSettingsPage(
     user: AccountUser?,
     onBack: () -> Unit
 ) {
+    var firstName by remember { mutableStateOf(user?.fullName?.substringBefore(" ").orEmpty()) }
+    var lastName by remember { mutableStateOf(user?.fullName?.substringAfter(" ", "").orEmpty()) }
+    var accountPhone by remember { mutableStateOf(user?.phone.orEmpty()) }
+    var newEmail by remember { mutableStateOf("") }
+    var smsCode by remember { mutableStateOf("") }
     var companyName by remember { mutableStateOf("") }
     var country by remember { mutableStateOf("") }
     var city by remember { mutableStateOf("") }
     var contactPerson by remember { mutableStateOf("") }
     var contactPosition by remember { mutableStateOf("") }
     var workEmail by remember { mutableStateOf("") }
-    var phone by remember { mutableStateOf("") }
+    var workPhone by remember { mutableStateOf("") }
     var website by remember { mutableStateOf("") }
     var loading by remember { mutableStateOf(user?.role == "retail_seller") }
     var saving by remember { mutableStateOf(false) }
+    var sendingSms by remember { mutableStateOf(false) }
+    var confirmingSms by remember { mutableStateOf(false) }
+    var sendingEmail by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var notice by remember { mutableStateOf<String?>(null) }
+    var smsRequested by remember { mutableStateOf(false) }
     val isRetailSeller = user?.role.equals("retail_seller", ignoreCase = true)
     val scope = rememberCoroutineScope()
 
@@ -1631,7 +1640,7 @@ private fun AccountSettingsPage(
             contactPerson = body.str("contact_person").orEmpty()
             contactPosition = body.str("contact_position").orEmpty()
             workEmail = body.str("work_email").orEmpty()
-            phone = body.str("phone").orEmpty()
+            workPhone = body.str("phone").orEmpty()
             website = body.str("website").orEmpty()
         } catch (e: Exception) {
             error = e.message ?: "Ошибка загрузки профиля"
@@ -1640,29 +1649,21 @@ private fun AccountSettingsPage(
         }
     }
 
-    fun saveSellerProfile() {
+    fun runAccountAction(action: suspend () -> Response<JsonObject>, successText: String, onSuccess: (JsonObject) -> Unit = {}) {
         scope.launch {
             saving = true
             error = null
             notice = null
             try {
-                val request = JsonObject().apply {
-                    addProperty("company_name", companyName.trim())
-                    addProperty("country", country.trim())
-                    addProperty("city", city.trim())
-                    addProperty("contact_person", contactPerson.trim())
-                    addProperty("contact_position", contactPosition.trim())
-                    addProperty("work_email", workEmail.trim())
-                    addProperty("phone", phone.trim())
-                    addProperty("website", website.trim())
+                val response = action()
+                val body = response.body()
+                if (!response.isSuccessful || body == null) {
+                    throw IllegalStateException(response.failureMessage("Операция не выполнена"))
                 }
-                val response = api.updateRetailSellerProfile(request)
-                if (!response.isSuccessful) {
-                    throw IllegalStateException(response.failureMessage("Не удалось сохранить профиль продавца"))
-                }
-                notice = "Профиль розничного продавца сохранён."
+                onSuccess(body)
+                notice = body.str("detail") ?: successText
             } catch (e: Exception) {
-                error = e.message ?: "Ошибка сохранения профиля"
+                error = e.message ?: "Операция не выполнена"
             } finally {
                 saving = false
             }
@@ -1670,28 +1671,135 @@ private fun AccountSettingsPage(
     }
 
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(22.dp),
-        verticalArrangement = Arrangement.spacedBy(13.dp)
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = "Back") }
-            Text(tr(language, "Account settings"), color = Navy, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+            Text("Профиль и настройки", color = Navy, fontSize = 23.sp, fontWeight = FontWeight.Bold)
         }
-        if (loading) CircularProgressIndicator()
-        else {
-            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-            notice?.let { Text(it, color = Teal, fontWeight = FontWeight.Medium) }
-            Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
-                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                    Text("Информация аккаунта", color = Navy, fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                    AccountReadOnlyField("Имя", user?.fullName.orEmpty())
-                    AccountReadOnlyField("Email", user?.email.orEmpty())
-                    AccountReadOnlyField("Телефон", user?.phone.orEmpty())
-                    AccountReadOnlyField("Тип аккаунта", user?.role.orEmpty())
-                    AccountReadOnlyField("Email подтверждён", if (user?.emailVerified == true) "Да" else "Нет")
-                }
+        error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        notice?.let { Text(it, color = Teal, fontWeight = FontWeight.Medium) }
+
+        Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
+            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Личные данные", color = Navy, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                OutlinedTextField(firstName, { firstName = it }, modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Имя") }, singleLine = true)
+                OutlinedTextField(lastName, { lastName = it }, modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Фамилия") }, singleLine = true)
+                Button(
+                    onClick = {
+                        runAccountAction(
+                            { api.updateAccountName(AccountNameUpdateRequest(firstName.trim(), lastName.trim())) },
+                            "Имя и фамилия обновлены."
+                        ) {}
+                    },
+                    enabled = !saving && firstName.isNotBlank() && lastName.isNotBlank(),
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Сохранить имя") }
             }
-            if (isRetailSeller) {
+        }
+
+        Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
+            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                Text("Email аккаунта", color = Navy, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                AccountReadOnlyField("Текущий Email", user?.email.orEmpty())
+                AccountReadOnlyField("Статус", if (user?.emailVerified == true) "Подтверждён" else "Не подтверждён")
+                OutlinedTextField(newEmail, { newEmail = it }, modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Новый Email") }, singleLine = true)
+                Button(
+                    onClick = {
+                        runAccountAction(
+                            { api.requestEmailChange(EmailChangeRequest(newEmail.trim())) },
+                            "Ссылка подтверждения отправлена на новый Email."
+                        ) {}
+                    },
+                    enabled = !saving && newEmail.contains("@"),
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Отправить ссылку подтверждения") }
+                Text("Текущий Email изменится только после перехода по ссылке из письма.",
+                    color = Muted, fontSize = 12.sp)
+            }
+        }
+
+        Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
+            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                Text("Номер телефона", color = Navy, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                AccountReadOnlyField("Подключённый номер", accountPhone)
+                AccountReadOnlyField("Статус", if (user?.phone?.isNotBlank() == true) "Проверьте подтверждение в аккаунте" else "Не указан")
+                OutlinedTextField(accountPhone, { accountPhone = it }, modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Номер телефона") }, singleLine = true)
+                Button(
+                    onClick = {
+                        scope.launch {
+                            sendingSms = true
+                            error = null
+                            notice = null
+                            try {
+                                val response = api.requestPhoneVerification(PhoneVerificationRequest(accountPhone.trim()))
+                                val body = response.body()
+                                if (!response.isSuccessful || body == null) {
+                                    throw IllegalStateException(response.failureMessage("Не удалось отправить SMS"))
+                                }
+                                smsRequested = true
+                                notice = body.str("detail") ?: "Код отправлен. Он действителен 5 минут."
+                            } catch (e: Exception) {
+                                error = e.message ?: "Не удалось отправить SMS"
+                            } finally {
+                                sendingSms = false
+                            }
+                        }
+                    },
+                    enabled = !sendingSms && accountPhone.isNotBlank(),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    if (sendingSms) CircularProgressIndicator(Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
+                    else Text("Получить SMS-код")
+                }
+                if (smsRequested) {
+                    OutlinedTextField(smsCode, { smsCode = it.filter(Char::isDigit).take(6) },
+                        modifier = Modifier.fillMaxWidth(), label = { Text("6-значный код из SMS") },
+                        singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                    Button(
+                        onClick = {
+                            scope.launch {
+                                confirmingSms = true
+                                error = null
+                                notice = null
+                                try {
+                                    val response = api.confirmPhoneVerification(PhoneVerificationCodeRequest(smsCode))
+                                    val body = response.body()
+                                    if (!response.isSuccessful || body == null) {
+                                        throw IllegalStateException(response.failureMessage("Не удалось подтвердить номер"))
+                                    }
+                                    accountPhone = body.str("phone") ?: accountPhone
+                                    smsRequested = false
+                                    smsCode = ""
+                                    notice = body.str("detail") ?: "Номер телефона подтверждён."
+                                } catch (e: Exception) {
+                                    error = e.message ?: "Ошибка подтверждения номера"
+                                } finally {
+                                    confirmingSms = false
+                                }
+                            }
+                        },
+                        enabled = !confirmingSms && smsCode.length == 6,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        if (confirmingSms) CircularProgressIndicator(Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
+                        else Text("Подтвердить номер")
+                    }
+                }
+                Text("Код действует 5 минут. Повторный запрос ограничен серверным интервалом.",
+                    color = Muted, fontSize = 12.sp)
+            }
+        }
+
+        if (isRetailSeller) {
+            if (loading) {
+                CircularProgressIndicator()
+            } else {
                 Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
                     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text("Профиль розничного продавца", color = Navy, fontWeight = FontWeight.Bold, fontSize = 18.sp)
@@ -1701,21 +1809,50 @@ private fun AccountSettingsPage(
                         OutlinedTextField(contactPerson, { contactPerson = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Контактное лицо") }, singleLine = true)
                         OutlinedTextField(contactPosition, { contactPosition = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Должность") }, singleLine = true)
                         OutlinedTextField(workEmail, { workEmail = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Рабочий Email") }, singleLine = true)
-                        OutlinedTextField(phone, { phone = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Рабочий телефон") }, singleLine = true)
+                        OutlinedTextField(workPhone, { workPhone = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Рабочий телефон") }, singleLine = true)
                         OutlinedTextField(website, { website = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Веб-сайт") }, singleLine = true)
-                        Button(onClick = ::saveSellerProfile, enabled = !saving && companyName.isNotBlank(), modifier = Modifier.fillMaxWidth()) {
+                        Button(
+                            onClick = {
+                                scope.launch {
+                                    saving = true
+                                    error = null
+                                    notice = null
+                                    try {
+                                        val request = JsonObject().apply {
+                                            addProperty("company_name", companyName.trim())
+                                            addProperty("country", country.trim())
+                                            addProperty("city", city.trim())
+                                            addProperty("contact_person", contactPerson.trim())
+                                            addProperty("contact_position", contactPosition.trim())
+                                            addProperty("work_email", workEmail.trim())
+                                            addProperty("phone", workPhone.trim())
+                                            addProperty("website", website.trim())
+                                        }
+                                        val response = api.updateRetailSellerProfile(request)
+                                        val body = response.body()
+                                        if (!response.isSuccessful || body == null) {
+                                            throw IllegalStateException(response.failureMessage("Не удалось сохранить профиль продавца"))
+                                        }
+                                        notice = "Профиль розничного продавца сохранён."
+                                    } catch (e: Exception) {
+                                        error = e.message ?: "Ошибка сохранения профиля"
+                                    } finally {
+                                        saving = false
+                                    }
+                                }
+                            },
+                            enabled = !saving && companyName.isNotBlank(),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
                             if (saving) CircularProgressIndicator(Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
                             else Text("Сохранить профиль продавца")
                         }
                     }
                 }
             }
-            Text(
-                "Изменение пароля, Email и восстановление пароля пока не предоставлены текущим Django API.",
-                color = Muted,
-                fontSize = 12.sp
-            )
         }
+        Text("Изменения Email и телефона вступают в силу только после подтверждения. Сброс пароля в мобильном приложении пока не реализован backend API.",
+            color = Muted, fontSize = 12.sp, lineHeight = 17.sp)
     }
 }
 
