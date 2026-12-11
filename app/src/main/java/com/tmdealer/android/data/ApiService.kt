@@ -29,6 +29,10 @@ data class BuyerRegistrationRequest(
 )
 
 data class LogoutRequest(val refresh: String)
+data class PhoneVerificationRequest(val phone: String? = null)
+data class PhoneVerificationCodeRequest(val code: String)
+data class EmailChangeRequest(val email: String)
+data class AccountNameUpdateRequest(val first_name: String, val last_name: String)
 
 data class SaleCreateRequest(
     val token: String,
@@ -62,6 +66,18 @@ interface ApiService {
 
     @PATCH("api/v1/auth/profile/")
     suspend fun updateRetailSellerProfile(@Body request: JsonObject): Response<JsonObject>
+
+    @PATCH("api/v1/auth/me/")
+    suspend fun updateAccountName(@Body request: AccountNameUpdateRequest): Response<JsonObject>
+
+    @POST("api/v1/auth/phone/request-verification/")
+    suspend fun requestPhoneVerification(@Body request: PhoneVerificationRequest): Response<JsonObject>
+
+    @POST("api/v1/auth/phone/confirm-verification/")
+    suspend fun confirmPhoneVerification(@Body request: PhoneVerificationCodeRequest): Response<JsonObject>
+
+    @POST("api/v1/auth/email/request-change/")
+    suspend fun requestEmailChange(@Body request: EmailChangeRequest): Response<JsonObject>
 
     @GET("api/v1/catalog/scan/{token}/")
     suspend fun scan(@Path("token") token: String): Response<JsonObject>
