@@ -2,86 +2,81 @@
 
 Native Android application for TMDealer, built with Kotlin and Jetpack Compose.
 
-## Mobile roles
+## Mobile role modules
 
-The mobile application supports exactly two account roles:
+The Android app is designed for four backend-authorized business roles:
+- **Buyer** — public QR verification, eligible purchase confirmation, purchase history, registration applications and account settings.
+- **Retail Seller** — receive and return stock, scan and register sales only for QR codes currently assigned to the seller, sales history and seller account/profile.
+- **Dealer** — product catalogue, stock groups/packages, incoming and outgoing stock transfers, recipient selection, QR/product applications and business profile.
+- **Manufacturer** — product catalogue and product applications, QR batch requests, stock groups/packages, transfers to Dealers/Retail Sellers and business profile.
 
-- **Buyer** — public QR verification, authenticated product details, confirmation of an eligible purchase, purchase history and account settings.
-- **Retail Seller** — scan and register a sale for a product code currently assigned to the seller's stock, sales summary, sales history and seller account/profile settings.
+Administrator remains web-only. Reports and audit remain web-only for every role.
 
-Administrator, Manufacturer and Dealer workflows remain in the web application. The Android app must not expose their dashboards, business applications, product management, stock transfers or profile switching. A role is granted by the backend; the mobile client must not allow the user to self-select a privileged role.
+Role modules are independent. Manufacturer and Dealer can be disabled from Android navigation/routing without removing Buyer or Retail Seller functionality. A role is assigned by the backend; the mobile client must never let a user self-select a privileged role. Pending business applications do not grant access. The current backend role is authoritative after login and session restoration.
+
+## Registration and business applications
+
+- Public mobile registration creates an ordinary Buyer account.
+- An authenticated Buyer can submit a business application for manufacturer, dealer or retail_seller through /api/v1/auth/applications/.
+- The same account can view application status and administrator review comments through /api/v1/auth/applications/.
+- A revision-required application can be edited through /api/v1/auth/applications/{id}/.
+- Only after the backend approves the application and changes the account role does the corresponding business workspace become available.
+- The backend permits only one open application per user (pending or revision-required).
 
 ## Buyer purchase rules
 
-- A Buyer may confirm only a sale for which the backend returns `can_claim=true`.
-- This is limited to a sale with type `registered_buyer` and status `pending`.
-- Confirmation calls `POST /api/v1/catalog/scan/{token}/claim/`; the server links the authenticated Buyer to the purchase and completes the sale.
-- A QR code without a pending registered-buyer sale is for product verification only. It must not expose sale details or allow arbitrary purchase claiming.
-- Purchase history comes from `GET /api/v1/catalog/my-purchases/` and contains only purchases associated with the authenticated Buyer.
+- A Buyer may confirm only a sale for which the backend returns can_claim=true.
+- This is limited to a sale with type registered_buyer and status pending.
+- Confirmation calls POST /api/v1/catalog/scan/{token}/claim/.
+- A QR code without a pending registered-buyer sale is for product verification only.
+- Purchase history comes from GET /api/v1/catalog/my-purchases/.
 
 ## Retail Seller rules
 
 - The Seller registers sales only for product codes currently assigned to their own stock.
-- The backend verifies ownership and rejects codes already sold/reserved or still inside a closed product group.
-- Supported sale types:
-  - `anonymous` — completes immediately and stores no buyer contact data.
-  - `personal_data` — requires explicit consent and both buyer name and phone; the server records consent metadata.
-  - `registered_buyer` — remains pending until the Buyer confirms from their own account.
+- Supported sale types: anonymous (no buyer contact data), personal_data (explicit consent and both buyer name and phone), registered_buyer (awaits Buyer confirmation).
 - Do not send buyer name/phone for anonymous or registered-buyer sales.
-- The Seller can view only their own history through `GET /api/v1/catalog/my-sales/`.
-- Inventory, QR batches and stock transfers are not Seller mobile workflows.
+- The Seller can view only their own history through GET /api/v1/catalog/my-sales/.
+- A Retail Seller cannot create ordinary stock transfers. Unsold stock can only be returned to the source it was received from, using the backend return workflow.
+- Incoming transfer acceptance/rejection and returns must be processed through the server endpoints so both parties' balances and movement history remain consistent.
+
+## Manufacturer and Dealer stock rules
+
+- Manufacturer can transfer stock to Dealer or Retail Seller.
+- Dealer can transfer stock to Retail Seller.
+- Retail Seller cannot transfer stock onward.
+- Manufacturer and Dealer can create package groups only from eligible loose, unsold codes currently held by that account.
+- Group transfers must use the group QR payload generated by the backend.
+- Incoming transfers are accepted or rejected by the recipient. The backend performs the balance update atomically.
+- Never calculate or mutate stock balances locally; always refresh from the backend after a successful operation.
+- Product groups, QR codes, transfer history and returns are server-owned records.
+
+## QR scanning and file input
+
+Every QR workflow that accepts a code should support live camera scanning, selecting an image from the gallery or file picker, decoding the QR payload from the selected image, and validating/normalizing TMDealer QR payloads before sending them to the API.
+
+The backend remains responsible for validating code ownership, package contents, sale state and transfer eligibility.
 
 ## Account and contact security
 
-- Buyer registration creates a Buyer account and requires email verification before sign-in.
 - Access and refresh tokens are stored using Android encrypted preferences.
-- Current account name is updated through `PATCH /api/v1/auth/me/`.
-- Phone verification uses `POST /api/v1/auth/phone/request-verification/` and `POST /api/v1/auth/phone/confirm-verification/`. The six-digit code is time-limited and server-enforced.
-- Email change uses `POST /api/v1/auth/email/request-change/`. The current address is not changed until the user opens the verification link delivered to the proposed new address.
-- Retail Seller business details are read/updated through `/api/v1/auth/profile/`.
-- Password reset must not be presented as an available feature until a matching deployed Django endpoint is implemented and verified.
+- Current account name is updated through PATCH /api/v1/auth/me/.
+- Phone verification uses POST /api/v1/auth/phone/request-verification/ and POST /api/v1/auth/phone/confirm-verification/.
+- Email change uses POST /api/v1/auth/email/request-change/; the current address changes only after the verification link is opened.
+- Business profile details are read/updated through GET/PATCH /api/v1/auth/profile/ for the currently authorized business role.
 
-## Role-based navigation
+## Mobile API contract
 
-Buyer bottom navigation:
-1. Home — overview and quick actions.
-2. QR verification — scan a product QR and display only permitted product information.
-3. My purchases — confirmed purchases belonging to the current account.
-4. Profile — personal data and account security/contact settings.
+Production API base URL: https://tmdealer.fsp.pe/
 
-Retail Seller bottom navigation:
-1. Overview — seller identity and sales metrics.
-2. Register sale — scan an item and register a sale using one of the permitted sale types.
-3. Sales history — own sales with pending/completed status.
-4. Profile — personal account and editable Retail Seller business profile.
+Authentication: POST /api/v1/auth/login/, POST /api/v1/auth/register/, GET /api/v1/auth/verify-email/, GET/PATCH /api/v1/auth/me/, POST and GET /api/v1/auth/applications/, PATCH /api/v1/auth/applications/{id}/, GET/PATCH /api/v1/auth/profile/.
 
-Navigation labels and app content should be localized in English, Russian and Turkmen.
+Catalog and sales: GET /api/v1/catalog/products/, GET/POST /api/v1/catalog/product-applications/, GET /api/v1/catalog/scan/{token}/, POST /api/v1/catalog/sales/, POST /api/v1/catalog/scan/{token}/claim/, GET /api/v1/catalog/my-purchases/, GET /api/v1/catalog/my-sales/.
 
-## Backend
+Stock: GET/POST /api/v1/catalog/stock/groups/, POST /api/v1/catalog/stock/groups/{token}/open/, POST /api/v1/catalog/stock/groups/{token}/transfer/, GET/POST /api/v1/catalog/stock/transfers/, GET /api/v1/catalog/stock/recipients/, POST /api/v1/catalog/stock/transfers/{id}/{decision}/, POST /api/v1/catalog/stock/returns/.
 
-Production API base URL: `https://tmdealer.fsp.pe/`
-
-Use the current Django REST API. Do not reintroduce the legacy PHP VPS API contract.
-
-Key mobile endpoints:
-- `POST /api/v1/auth/login/`
-- `POST /api/v1/auth/register/`
-- `GET /api/v1/auth/verify-email/?token=...`
-- `GET /api/v1/auth/me/`
-- `PATCH /api/v1/auth/me/`
-- `POST /api/v1/auth/phone/request-verification/`
-- `POST /api/v1/auth/phone/confirm-verification/`
-- `POST /api/v1/auth/email/request-change/`
-- `GET/PATCH /api/v1/auth/profile/` (Retail Seller only)
-- `GET /api/v1/catalog/scan/{token}/`
-- `POST /api/v1/catalog/sales/` (Retail Seller only)
-- `POST /api/v1/catalog/scan/{token}/claim/` (Buyer only when `can_claim=true`)
-- `GET /api/v1/catalog/my-purchases/` (Buyer only)
-- `GET /api/v1/catalog/my-sales/` (Retail Seller only)
+Reports and audit endpoints are intentionally not used by the mobile application.
 
 ## Build
 
 GitHub Actions runs the Android debug build using JDK 17, Gradle 8.9 and Android SDK 35. The generated APK is published as a workflow artifact.
-
-
-<!-- CI trigger: latest workspace source commit 5515dba0cc0bb26fb23310b9ef64029d04805b84 -->
