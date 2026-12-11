@@ -82,3 +82,6 @@ Key mobile endpoints:
 ## Build
 
 GitHub Actions runs the Android debug build using JDK 17, Gradle 8.9 and Android SDK 35. The generated APK is published as a workflow artifact.
+
+
+<!-- CI trigger: latest workspace source commit 5515dba0cc0bb26fb23310b9ef64029d04805b84 -->
