@@ -1,6 +1,10 @@
 package com.tmdealer.android
 
+import android.content.Context
+import android.database.Cursor
 import android.graphics.BitmapFactory
+import android.net.Uri
+import android.provider.OpenableColumns
 import android.graphics.Color as AndroidColor
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -198,6 +202,22 @@ private fun JsonObject.str(name: String): String? =
  * product_codes.code_value (for example: TM-261201-8212CB1E6986502D).
  * Accept raw codes and URLs from our own verification domain only.
  */
+private fun createProductImagePart(context: Context, uri: Uri): MultipartBody.Part {
+    val mimeType = context.contentResolver.getType(uri) ?: "image/jpeg"
+    require(mimeType.startsWith("image/")) { "Выберите файл изображения товара." }
+    val fileName = context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+        if (cursor.moveToFirst()) cursor.getString(0) else null
+    }?.takeIf { it.isNotBlank() } ?: "product-image.jpg"
+    val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+        ?: throw IllegalArgumentException("Не удалось прочитать выбранное изображение.")
+    require(bytes.isNotEmpty()) { "Выбранный файл пуст." }
+    return MultipartBody.Part.createFormData(
+        "image",
+        fileName,
+        bytes.toRequestBody(mimeType.toMediaTypeOrNull())
+    )
+}
+
 private fun normalizeQrPayload(raw: String): String {
     val value = raw.trim()
     if (value.isEmpty()) return value
@@ -2532,6 +2552,11 @@ private fun BusinessDashboard(
     var showGroupForm by remember { mutableStateOf(false) }
     var showTransferForm by remember { mutableStateOf(false) }
     var showRevisionForm by remember { mutableStateOf<String?>(null) }
+    var productImageUri by remember { mutableStateOf<Uri?>(null) }
+    val context = LocalContext.current
+    val productImagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        productImageUri = uri
+    }
     var productName by remember { mutableStateOf("") }
     var brand by remember { mutableStateOf("") }
     var model by remember { mutableStateOf("") }
@@ -2700,6 +2725,12 @@ private fun BusinessDashboard(
                                 OutlinedTextField(category, { category = it }, label = { Text("Категория") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
                                 OutlinedTextField(gtin, { gtin = it }, label = { Text("GTIN / EAN / UPC (необязательно)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
                                 OutlinedTextField(description, { description = it }, label = { Text("Описание") }, modifier = Modifier.fillMaxWidth(), minLines = 2)
+                                OutlinedButton(onClick = { productImagePicker.launch("image/*") }, modifier = Modifier.fillMaxWidth()) {
+                                    Text(if (productImageUri == null) "Добавить фотографию товара" else "Изменить фотографию товара")
+                                }
+                                productImageUri?.let { uri ->
+                                    AsyncImage(model = uri, contentDescription = "Фото товара", modifier = Modifier.fillMaxWidth().height(150.dp), contentScale = ContentScale.Fit)
+                                }
                                 OutlinedTextField(quantity, { quantity = it.filter(Char::isDigit).take(4) }, label = { Text("Количество QR-кодов (1–5000) *") }, modifier = Modifier.fillMaxWidth(), singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
                                 Button(
                                     onClick = {
@@ -2713,9 +2744,22 @@ private fun BusinessDashboard(
                                                 addProperty("description", description.trim()); addProperty("gtin", gtin.trim())
                                                 addProperty("quantity", count)
                                             }
-                                            val response = api.createProductApplication(payload)
+                                            val response = if (productImageUri != null) {
+                                                api.createProductApplicationWithImage(
+                                                    name = productName.trim().toRequestBody("text/plain".toMediaTypeOrNull()),
+                                                    brand = brand.trim().toRequestBody("text/plain".toMediaTypeOrNull()),
+                                                    model = model.trim().toRequestBody("text/plain".toMediaTypeOrNull()),
+                                                    category = category.trim().toRequestBody("text/plain".toMediaTypeOrNull()),
+                                                    description = description.trim().toRequestBody("text/plain".toMediaTypeOrNull()),
+                                                    gtin = gtin.trim().toRequestBody("text/plain".toMediaTypeOrNull()),
+                                                    quantity = count.toString().toRequestBody("text/plain".toMediaTypeOrNull()),
+                                                    image = createProductImagePart(context, productImageUri!!)
+                                                )
+                                            } else {
+                                                api.createProductApplication(payload)
+                                            }
                                             if (!response.isSuccessful || response.body() == null) throw IllegalStateException(response.failureMessage("Не удалось отправить заявку"))
-                                            productName = ""; brand = ""; model = ""; category = ""; description = ""; gtin = ""; quantity = "1"
+                                            productName = ""; brand = ""; model = ""; category = ""; description = ""; gtin = ""; quantity = "1"; productImageUri = null
                                             showProductForm = false
                                             notice = "Заявка отправлена администратору на проверку."
                                             reload(1)
