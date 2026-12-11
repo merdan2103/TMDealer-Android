@@ -2,6 +2,7 @@ package com.tmdealer.android
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.util.Log
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -13,9 +14,15 @@ import androidx.camera.view.PreviewView
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.weight
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Button
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -37,6 +44,42 @@ fun QrCameraScanner(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val latestOnCodeDetected by rememberUpdatedState(onCodeDetected)
+    var fileBusy by remember { mutableStateOf(false) }
+    var fileError by remember { mutableStateOf<String?>(null) }
+
+    val filePicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            fileBusy = true
+            fileError = null
+            try {
+                val image = InputImage.fromFilePath(context, uri)
+                val imageScanner = BarcodeScanning.getClient()
+                imageScanner.process(image)
+                    .addOnSuccessListener { barcodes ->
+                        val value = barcodes.firstOrNull { !it.rawValue.isNullOrBlank() }?.rawValue?.trim()
+                        if (!value.isNullOrBlank()) {
+                            latestOnCodeDetected(value)
+                        } else {
+                            fileError = "В выбранном файле QR-код не найден."
+                        }
+                    }
+                    .addOnFailureListener { error ->
+                        Log.e(QR_CAMERA_TAG, "QR image decoding failed", error)
+                        fileError = "Не удалось прочитать QR-код из файла."
+                    }
+                    .addOnCompleteListener {
+                        fileBusy = false
+                        runCatching { imageScanner.close() }
+                    }
+            } catch (error: Exception) {
+                Log.e(QR_CAMERA_TAG, "Unable to open QR image", error)
+                fileBusy = false
+                fileError = "Не удалось открыть изображение. Выберите JPG, PNG или другое изображение."
+            }
+        }
+    }
 
     var granted by remember {
         mutableStateOf(
@@ -54,6 +97,10 @@ fun QrCameraScanner(
             Button(onClick = { permissionLauncher.launch(Manifest.permission.CAMERA) }) {
                 Text("Разрешить доступ к камере")
             }
+            OutlinedButton(onClick = { filePicker.launch(arrayOf("image/*")) }) {
+                Text("Выбрать изображение или файл")
+            }
+            fileError?.let { Text(it) }
         }
         return
     }
@@ -205,8 +252,27 @@ fun QrCameraScanner(
         }
     }
 
-    AndroidView(
-        factory = { previewView },
-        modifier = modifier.height(260.dp)
-    )
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        AndroidView(
+            factory = { previewView },
+            modifier = Modifier.fillMaxWidth().height(260.dp)
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            OutlinedButton(
+                onClick = { filePicker.launch(arrayOf("image/*")) },
+                enabled = !fileBusy,
+                modifier = Modifier.weight(1f)
+            ) {
+                Text("Выбрать QR из файла")
+            }
+            if (fileBusy) {
+                CircularProgressIndicator(modifier = Modifier.height(22.dp), strokeWidth = 2.dp)
+            }
+        }
+        fileError?.let { Text(it, color = androidx.compose.material3.MaterialTheme.colorScheme.error) }
+    }
 }
