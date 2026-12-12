@@ -11,7 +11,7 @@ import retrofit2.http.Path
 import retrofit2.http.Query
 
 data class LoginRequest(
-    val email: String,
+    val phone: String,
     val password: String
 )
 
