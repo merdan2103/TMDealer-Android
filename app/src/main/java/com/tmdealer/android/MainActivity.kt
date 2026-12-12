@@ -1021,9 +1021,10 @@ private fun LoginPage(
     language: String,
     onBack: () -> Unit,
     onRegister: () -> Unit,
+    onForgotPassword: () -> Unit,
     onSubmit: (String, String, (String) -> Unit, (Boolean) -> Unit) -> Unit
 ) {
-    var email by remember { mutableStateOf("") }
+    var phone by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -1034,21 +1035,24 @@ private fun LoginPage(
         onBack = onBack
     ) {
         OutlinedTextField(
-            value = email,
-            onValueChange = { email = it; error = null },
-            label = { Text("Email") },
+            value = phone,
+            onValueChange = { phone = it; error = null },
+            label = { Text(tr(language, "Phone number")) },
+            placeholder = { Text("+993…") },
             modifier = Modifier.fillMaxWidth(),
             singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
             shape = RoundedCornerShape(14.dp)
         )
         PasswordInputField(password, { password = it; error = null }, tr(language, "Password"))
-        Text("Сброс пароля пока не поддерживается текущим API мобильного приложения.", color = Muted, fontSize = 12.sp)
+        TextButton(onClick = onForgotPassword, modifier = Modifier.align(Alignment.End)) {
+            Text("Забыли пароль?")
+        }
         error?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 13.sp) }
         Button(
             onClick = {
-                if (email.isBlank() || password.isBlank()) error = "Введите Email и пароль."
-                else onSubmit(email, password, { error = it }, { busy = it })
+                if (phone.isBlank() || password.isBlank()) error = "Введите номер телефона и пароль."
+                else onSubmit(phone, password, { error = it }, { busy = it })
             },
             enabled = !busy,
             modifier = Modifier.fillMaxWidth().height(52.dp),
@@ -1082,25 +1086,27 @@ private fun RegisterPage(
         OutlinedTextField(firstName, { firstName = it; error = null }, label = { Text(tr(language, "First name")) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
         OutlinedTextField(lastName, { lastName = it; error = null }, label = { Text(tr(language, "Last name")) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
         OutlinedTextField(
-            email, { email = it; error = null },
-            label = { Text(tr(language, "Email address")) },
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email)
-        )
-        OutlinedTextField(
-            phone, { phone = it },
+            phone, { phone = it; error = null },
             label = { Text(tr(language, "Phone number")) },
+            placeholder = { Text("+993…") },
             modifier = Modifier.fillMaxWidth(),
             singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone)
         )
+        OutlinedTextField(
+            email, { email = it; error = null },
+            label = { Text("Email (необязательно)") },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email)
+        )
         PasswordInputField(password, { password = it }, tr(language, "Password (minimum 12 characters)"))
         PasswordInputField(confirm, { confirm = it }, tr(language, "Confirm password"))
+        Text("Для активации аккаунта потребуется подтвердить номер SMS-кодом.", color = Muted, fontSize = 12.sp)
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         Button(
             onClick = { onSubmit(firstName, lastName, email, phone, password, confirm, { busy = it }, { error = it }) },
-            enabled = !busy && firstName.isNotBlank() && lastName.isNotBlank(),
+            enabled = !busy && firstName.isNotBlank() && lastName.isNotBlank() && phone.isNotBlank(),
             modifier = Modifier.fillMaxWidth().height(52.dp)
         ) {
             if (busy) CircularProgressIndicator(Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
@@ -1110,26 +1116,82 @@ private fun RegisterPage(
 }
 
 @Composable
-private fun VerifyPage(
+private fun PhoneOtpPage(
     language: String,
-    email: String,
+    phone: String,
     onBack: () -> Unit,
-    onLogin: () -> Unit
+    onResend: ((String) -> Unit) -> Unit,
+    onVerify: (String, (Boolean) -> Unit, (String) -> Unit) -> Unit
 ) {
-    AuthFrame(
-        tr(language, "Verify your email"),
-        "Мы отправили письмо на $email. Откройте ссылку подтверждения в письме. После подтверждения вернитесь в приложение.",
-        onBack
-    ) {
-        Icon(Icons.Default.Verified, contentDescription = null, tint = Teal, modifier = Modifier.size(42.dp))
-        Text(
-            "Подтверждение выполняется по персональной ссылке из письма. Шестизначного кода на текущем сервере нет.",
-            color = Muted,
-            fontSize = 13.sp
+    var code by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    AuthFrame("Подтверждение телефона", "Мы отправили SMS с кодом на $phone. Введите 6 цифр, чтобы активировать аккаунт.", onBack) {
+        Icon(Icons.Default.Sms, contentDescription = null, tint = Teal, modifier = Modifier.size(42.dp))
+        OutlinedTextField(
+            value = code, onValueChange = { code = it.filter(Char::isDigit).take(6); error = null },
+            modifier = Modifier.fillMaxWidth(), label = { Text("SMS-код") },
+            singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
         )
-        Button(onClick = onLogin, modifier = Modifier.fillMaxWidth().height(52.dp)) {
-            Text("Перейти ко входу")
+        error?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 13.sp) }
+        Button(
+            onClick = { onVerify(code, { busy = it }, { error = it }) },
+            enabled = !busy && code.length == 6,
+            modifier = Modifier.fillMaxWidth().height(52.dp)
+        ) {
+            if (busy) CircularProgressIndicator(Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
+            else Text("Подтвердить номер")
         }
+        TextButton(onClick = { onResend { error = it } }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+            Text("Отправить код повторно")
+        }
+    }
+}
+
+@Composable
+private fun PasswordResetPage(
+    language: String,
+    onBack: () -> Unit,
+    onRequestCode: (String, (Boolean) -> Unit, (String) -> Unit, (String) -> Unit) -> Unit,
+    onConfirm: (String, String, String, String, (Boolean) -> Unit, (String) -> Unit, (String) -> Unit) -> Unit
+) {
+    var phone by remember { mutableStateOf("") }
+    var code by remember { mutableStateOf("") }
+    var newPassword by remember { mutableStateOf("") }
+    var confirmPassword by remember { mutableStateOf("") }
+    var requested by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var notice by remember { mutableStateOf<String?>(null) }
+    AuthFrame("Восстановление пароля", "Введите номер телефона, связанный с аккаунтом TMDealer.", onBack) {
+        OutlinedTextField(phone, { phone = it; error = null }, modifier = Modifier.fillMaxWidth(),
+            label = { Text("Номер телефона") }, placeholder = { Text("+993…") }, singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone))
+        Button(
+            onClick = {
+                onRequestCode(phone, { busy = it }, { error = it }, { notice = it; requested = true })
+            },
+            enabled = !busy && phone.isNotBlank(),
+            modifier = Modifier.fillMaxWidth()
+        ) { Text("Получить SMS-код") }
+        if (requested) {
+            OutlinedTextField(code, { code = it.filter(Char::isDigit).take(6); error = null },
+                modifier = Modifier.fillMaxWidth(), label = { Text("SMS-код") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true)
+            PasswordInputField(newPassword, { newPassword = it; error = null }, "Новый пароль")
+            PasswordInputField(confirmPassword, { confirmPassword = it; error = null }, "Повторите новый пароль")
+            Button(
+                onClick = {
+                    if (newPassword.length < 12) error = "Пароль должен содержать не менее 12 символов."
+                    else if (newPassword != confirmPassword) error = "Пароли не совпадают."
+                    else onConfirm(phone, code, newPassword, confirmPassword, { busy = it }, { error = it }, { notice = it })
+                },
+                enabled = !busy && code.length == 6 && newPassword.isNotBlank() && confirmPassword.isNotBlank(),
+                modifier = Modifier.fillMaxWidth().height(52.dp)
+            ) { Text("Сохранить новый пароль") }
+        }
+        notice?.let { Text(it, color = Teal, fontSize = 13.sp) }
+        error?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 13.sp) }
     }
 }
 
