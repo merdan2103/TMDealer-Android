@@ -18,7 +18,7 @@ import retrofit2.http.Path
 import retrofit2.http.Query
 
 data class LoginRequest(
-    val email: String,
+    val phone: String,
     val password: String
 )
 
@@ -28,16 +28,26 @@ data class JwtTokenResponse(
 )
 
 data class BuyerRegistrationRequest(
-    val email: String,
+    val phone: String,
     val password: String,
     val first_name: String,
     val last_name: String,
-    val phone: String = ""
+    val email: String? = null
 )
 
+data class PhoneOtpRequest(val phone: String, val purpose: String)
+data class VerifyPhoneOtpRequest(val phone: String, val purpose: String, val code: String)
+data class PasswordResetRequest(val phone: String)
+data class PasswordResetConfirmRequest(
+    val phone: String,
+    val code: String,
+    val new_password: String,
+    val confirm_password: String
+)
+data class PhoneChangeRequest(val phone: String)
+data class PhoneChangeConfirmRequest(val phone: String, val code: String)
+
 data class LogoutRequest(val refresh: String)
-data class PhoneVerificationRequest(val phone: String? = null)
-data class PhoneVerificationCodeRequest(val code: String)
 data class EmailChangeRequest(val email: String)
 data class AccountNameUpdateRequest(val first_name: String, val last_name: String)
 
@@ -59,6 +69,18 @@ interface ApiService {
     @POST("api/v1/auth/register/")
     suspend fun register(@Body request: BuyerRegistrationRequest): Response<JsonObject>
 
+    @POST("api/v1/auth/phone/request-otp/")
+    suspend fun requestPhoneOtp(@Body request: PhoneOtpRequest): Response<JsonObject>
+
+    @POST("api/v1/auth/phone/verify-otp/")
+    suspend fun verifyPhoneOtp(@Body request: VerifyPhoneOtpRequest): Response<JwtTokenResponse>
+
+    @POST("api/v1/auth/password-reset/request/")
+    suspend fun requestPasswordReset(@Body request: PasswordResetRequest): Response<JsonObject>
+
+    @POST("api/v1/auth/password-reset/confirm/")
+    suspend fun confirmPasswordReset(@Body request: PasswordResetConfirmRequest): Response<JsonObject>
+
     @GET("api/v1/auth/verify-email/")
     suspend fun verifyEmail(@Query("token") token: String): Response<JsonObject>
 
@@ -77,11 +99,11 @@ interface ApiService {
     @PATCH("api/v1/auth/me/")
     suspend fun updateAccountName(@Body request: AccountNameUpdateRequest): Response<JsonObject>
 
-    @POST("api/v1/auth/phone/request-verification/")
-    suspend fun requestPhoneVerification(@Body request: PhoneVerificationRequest): Response<JsonObject>
+    @POST("api/v1/auth/phone/request-change/")
+    suspend fun requestPhoneChange(@Body request: PhoneChangeRequest): Response<JsonObject>
 
-    @POST("api/v1/auth/phone/confirm-verification/")
-    suspend fun confirmPhoneVerification(@Body request: PhoneVerificationCodeRequest): Response<JsonObject>
+    @POST("api/v1/auth/phone/verify-change/")
+    suspend fun confirmPhoneChange(@Body request: PhoneChangeConfirmRequest): Response<JsonObject>
 
     @POST("api/v1/auth/email/request-change/")
     suspend fun requestEmailChange(@Body request: EmailChangeRequest): Response<JsonObject>
