@@ -111,7 +111,7 @@ private val translations = mapOf(
     "Last name" to listOf("Last name", "Фамилия", "Familiýasy"),
     "Username" to listOf("Username", "Имя пользователя", "Ulanyjy ady"),
     "Email address" to listOf("Email address", "Email", "Email salgysy"),
-    "Phone number" to listOf("Phone number", "Телефон (необязательно)", "Telefon belgisi"),
+    "Phone number" to listOf("Phone number", "Номер телефона", "Telefon belgisi"),
     "Password (minimum 12 characters)" to listOf("Password (minimum 12 characters)", "Пароль (не менее 12 символов)", "Açar söz (iň az 12 harp)"),
     "Confirm password" to listOf("Confirm password", "Повторите пароль", "Açar sözi tassyklaň"),
     "Verify your email" to listOf("Verify your email", "Подтвердите email", "Email-iňizi tassyklaň"),
@@ -185,7 +185,7 @@ private fun JsonObject.accountUser(): AccountUser {
     return AccountUser(
         id = str("id").orEmpty(),
         fullName = listOf(firstName, lastName).filter { it.isNotBlank() }.joinToString(" "),
-        username = str("email").orEmpty(),
+        username = str("phone").orEmpty(),
         email = str("email").orEmpty(),
         role = str("role") ?: "buyer",
         phone = str("phone").orEmpty(),
@@ -1301,14 +1301,14 @@ private fun UserDashboard(
                     }
                 }
             }
-            Text("Добро пожаловать, ${user?.fullName?.ifBlank { user.email } ?: "TMDealer"}",
+            Text("Добро пожаловать, ${user?.fullName?.ifBlank { user.phone } ?: "TMDealer"}",
                 color = Navy, fontSize = 25.sp, lineHeight = 30.sp, fontWeight = FontWeight.ExtraBold)
             Surface(color = Color.White, shape = RoundedCornerShape(18.dp), shadowElevation = 1.dp) {
                 Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Default.Person, null, tint = Blue, modifier = Modifier.size(34.dp))
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text(user?.email.orEmpty(), color = Navy, fontWeight = FontWeight.Bold)
+                        Text(user?.phone.orEmpty(), color = Navy, fontWeight = FontWeight.Bold)
                         Text(tr(language, "User role"), color = Muted, fontSize = 12.sp)
                     }
                 }
