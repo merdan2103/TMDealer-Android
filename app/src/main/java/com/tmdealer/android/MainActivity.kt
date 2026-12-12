@@ -306,7 +306,7 @@ private fun TMDealerApp(
     var user by remember { mutableStateOf<AccountUser?>(null) }
     var profiles by remember { mutableStateOf<List<BusinessProfile>>(emptyList()) }
     var activeProfile by remember { mutableStateOf<BusinessProfile?>(null) }
-    var pendingEmail by remember { mutableStateOf("") }
+    var pendingPhone by remember { mutableStateOf("") }
     var globalError by remember { mutableStateOf<String?>(null) }
     var product by remember { mutableStateOf<JsonObject?>(null) }
     var scanCode by remember { mutableStateOf("") }
@@ -415,13 +415,12 @@ private fun TMDealerApp(
             if (!response.isSuccessful || body == null) {
                 throw IllegalStateException(response.failureMessage("Не удалось подтвердить Email"))
             }
-            pendingEmail = ""
-            globalError = body.str("detail") ?: "Email успешно подтверждён. Теперь можно войти."
+            globalError = body.str("detail") ?: "Email успешно подтверждён."
             page = "login"
             backStack.clear()
         } catch (e: Exception) {
             globalError = e.message ?: "Ошибка подтверждения Email"
-            page = "verify"
+            page = "login"
         } finally {
             onVerificationConsumed()
         }
@@ -461,14 +460,15 @@ private fun TMDealerApp(
                         language = language,
                         onBack = ::goBack,
                         onRegister = { navigate("register") },
-                        onSubmit = { email, password, setError, setBusy ->
-                            if (email.isBlank() || password.isBlank()) {
-                                setError("Введите Email и пароль.")
+                        onForgotPassword = { navigate("forgot_password") },
+                        onSubmit = { phone, password, setError, setBusy ->
+                            if (phone.isBlank() || password.isBlank()) {
+                                setError("Введите номер телефона и пароль.")
                             } else {
                                 setBusy(true)
                                 scope.launch {
                                     try {
-                                        val response = api.login(LoginRequest(email.trim(), password))
+                                        val response = api.login(LoginRequest(phone.trim(), password))
                                         val tokens = response.body()
                                         if (!response.isSuccessful || tokens?.access.isNullOrBlank() || tokens?.refresh.isNullOrBlank()) {
                                             throw IllegalStateException(response.failureMessage("Ошибка авторизации"))
@@ -515,25 +515,26 @@ private fun TMDealerApp(
                                 try {
                                     if (firstName.isBlank()) throw IllegalArgumentException("Введите имя.")
                                     if (lastName.isBlank()) throw IllegalArgumentException("Введите фамилию.")
-                                    if (!android.util.Patterns.EMAIL_ADDRESS.matcher(email.trim()).matches()) {
+                                    if (phone.isBlank()) throw IllegalArgumentException("Введите номер телефона.")
+                                    if (email.isNotBlank() && !android.util.Patterns.EMAIL_ADDRESS.matcher(email.trim()).matches()) {
                                         throw IllegalArgumentException("Введите корректный Email.")
                                     }
                                     if (password.length < 12) throw IllegalArgumentException("Пароль должен содержать не менее 12 символов.")
                                     if (password != confirm) throw IllegalArgumentException("Пароли не совпадают.")
 
                                     val request = BuyerRegistrationRequest(
-                                        email = email.trim(),
+                                        phone = phone.trim(),
                                         password = password,
                                         first_name = firstName.trim(),
                                         last_name = lastName.trim(),
-                                        phone = phone.trim()
+                                        email = email.trim().takeIf { it.isNotBlank() }
                                     )
                                     val response = api.register(request)
                                     if (!response.isSuccessful) {
                                         throw IllegalStateException(response.failureMessage("Не удалось зарегистрировать аккаунт"))
                                     }
-                                    pendingEmail = email.trim()
-                                    navigate("verify")
+                                    pendingPhone = phone.trim()
+                                    navigate("verify_phone")
                                 } catch (e: Exception) {
                                     setError(e.message ?: "Ошибка регистрации")
                                 } finally {
@@ -542,14 +543,76 @@ private fun TMDealerApp(
                             }
                         }
                     )
-                    "verify" -> VerifyPage(
+                    "verify_phone" -> PhoneOtpPage(
                         language = language,
-                        email = pendingEmail,
+                        phone = pendingPhone,
                         onBack = ::goBack,
-                        onLogin = {
-                            page = "login"
-                            backStack.clear()
-                            globalError = null
+                        onResend = { setError ->
+                            scope.launch {
+                                try {
+                                    val result = api.requestPhoneOtp(PhoneOtpRequest(pendingPhone, "registration"))
+                                    if (!result.isSuccessful) throw IllegalStateException(result.failureMessage("Не удалось отправить SMS-код"))
+                                } catch (e: Exception) { setError(e.message ?: "Не удалось отправить SMS-код") }
+                            }
+                        },
+                        onVerify = { code, setBusy, setError ->
+                            setBusy(true)
+                            scope.launch {
+                                try {
+                                    val response = api.verifyPhoneOtp(VerifyPhoneOtpRequest(pendingPhone, "registration", code))
+                                    val tokens = response.body()
+                                    if (!response.isSuccessful || tokens?.access.isNullOrBlank() || tokens?.refresh.isNullOrBlank()) {
+                                        throw IllegalStateException(response.failureMessage("Не удалось подтвердить номер телефона"))
+                                    }
+                                    ApiClient.saveTokens(tokens.access!!, tokens.refresh!!)
+                                    val meResponse = api.me()
+                                    val accountJson = meResponse.body()
+                                    if (!meResponse.isSuccessful || accountJson == null) {
+                                        ApiClient.clearTokens()
+                                        throw IllegalStateException(meResponse.failureMessage("Не удалось загрузить аккаунт"))
+                                    }
+                                    val account = accountJson.accountUser()
+                                    if (!isMobileAccountRole(account.role)) {
+                                        clearSession(); page = "role_denied"; return@launch
+                                    }
+                                    user = account
+                                    loadProfiles()
+                                    pendingPhone = ""
+                                    backStack.clear()
+                                    page = when (account.role.lowercase()) {
+                                        "retail_seller" -> "seller"
+                                        "dealer", "manufacturer" -> "business"
+                                        else -> "dashboard"
+                                    }
+                                } catch (e: Exception) { setError(e.message ?: "Ошибка подтверждения номера") }
+                                finally { setBusy(false) }
+                            }
+                        }
+                    )
+                    "forgot_password" -> PasswordResetPage(
+                        language = language,
+                        onBack = ::goBack,
+                        onRequestCode = { phone, setBusy, setError, setNotice ->
+                            setBusy(true)
+                            scope.launch {
+                                try {
+                                    val response = api.requestPasswordReset(PasswordResetRequest(phone.trim()))
+                                    if (!response.isSuccessful) throw IllegalStateException(response.failureMessage("Не удалось запросить SMS-код"))
+                                    setNotice(response.body()?.str("detail") ?: "Если номер зарегистрирован, SMS-код будет отправлен.")
+                                } catch (e: Exception) { setError(e.message ?: "Ошибка запроса кода") }
+                                finally { setBusy(false) }
+                            }
+                        },
+                        onConfirm = { phone, code, newPassword, confirmPassword, setBusy, setError, setNotice ->
+                            setBusy(true)
+                            scope.launch {
+                                try {
+                                    val response = api.confirmPasswordReset(PasswordResetConfirmRequest(phone.trim(), code, newPassword, confirmPassword))
+                                    if (!response.isSuccessful) throw IllegalStateException(response.failureMessage("Не удалось изменить пароль"))
+                                    setNotice(response.body()?.str("detail") ?: "Пароль изменён. Теперь войдите в аккаунт.")
+                                } catch (e: Exception) { setError(e.message ?: "Ошибка восстановления пароля") }
+                                finally { setBusy(false) }
+                            }
                         }
                     )
                     "checking" -> Column(
@@ -1248,7 +1311,7 @@ private fun BusinessApplicationPage(
     api: ApiService,
     onBack: () -> Unit
 ) {
-    val isEmailVerified = user?.emailVerified == true
+    val isEmailVerified = user?.phoneVerified == true
     var application by remember { mutableStateOf<JsonObject?>(null) }
     var form by remember { mutableStateOf(BusinessApplicationForm()) }
     var editing by remember { mutableStateOf(false) }
@@ -1324,9 +1387,9 @@ private fun BusinessApplicationPage(
             if (!isEmailVerified) {
                 Card(colors = CardDefaults.cardColors(containerColor = Color(0xFFFFF4E5))) {
                     Text(
-                        tr3("Verify your email before submitting an application.",
-                            "Перед подачей заявки подтвердите Email.",
-                            "Arza bermezden öň Email-i tassyklaň."),
+                        tr3("Verify your phone number before submitting an application.",
+                            "Перед подачей заявки подтвердите номер телефона.",
+                            "Arza bermezden öň telefon belgiňizi tassyklaň."),
                         Modifier.padding(14.dp), color = Orange
                     )
                 }
@@ -1432,7 +1495,7 @@ private fun BusinessApplicationPage(
                                 onClick = {
                                     val required = listOf(form.companyName, form.country, form.city, form.contactPerson, form.contactPosition, form.workEmail, form.phone)
                                     if (!isEmailVerified) {
-                                        error = tr3("Verify your email first.", "Сначала подтвердите Email.", "Ilki Email-i tassyklaň.")
+                                        error = tr3("Verify your phone number first.", "Сначала подтвердите номер телефона.", "Ilki telefon belgiňizi tassyklaň.")
                                     } else if (required.any { it.isBlank() } ||
                                         !android.util.Patterns.EMAIL_ADDRESS.matcher(form.workEmail.trim()).matches() ||
                                         (form.website.isNotBlank() && !android.util.Patterns.WEB_URL.matcher(form.website.trim()).matches())
@@ -2392,7 +2455,7 @@ private fun AccountSettingsPage(
                             error = null
                             notice = null
                             try {
-                                val response = api.requestPhoneVerification(PhoneVerificationRequest(accountPhone.trim()))
+                                val response = api.requestPhoneChange(PhoneChangeRequest(accountPhone.trim()))
                                 val body = response.body()
                                 if (!response.isSuccessful || body == null) {
                                     throw IllegalStateException(response.failureMessage("Не удалось отправить SMS"))
@@ -2423,7 +2486,7 @@ private fun AccountSettingsPage(
                                 error = null
                                 notice = null
                                 try {
-                                    val response = api.confirmPhoneVerification(PhoneVerificationCodeRequest(smsCode))
+                                    val response = api.confirmPhoneChange(PhoneChangeConfirmRequest(accountPhone.trim(), smsCode))
                                     val body = response.body()
                                     if (!response.isSuccessful || body == null) {
                                         throw IllegalStateException(response.failureMessage("Не удалось подтвердить номер"))
