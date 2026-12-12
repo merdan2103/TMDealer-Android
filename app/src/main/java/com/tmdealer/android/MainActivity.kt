@@ -1127,7 +1127,7 @@ private fun PhoneOtpPage(
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     AuthFrame("Подтверждение телефона", "Мы отправили SMS с кодом на $phone. Введите 6 цифр, чтобы активировать аккаунт.", onBack) {
-        Icon(Icons.Default.Sms, contentDescription = null, tint = Teal, modifier = Modifier.size(42.dp))
+        Icon(Icons.Default.Verified, contentDescription = null, tint = Teal, modifier = Modifier.size(42.dp))
         OutlinedTextField(
             value = code, onValueChange = { code = it.filter(Char::isDigit).take(6); error = null },
             modifier = Modifier.fillMaxWidth(), label = { Text("SMS-код") },
