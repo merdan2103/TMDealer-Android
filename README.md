@@ -80,3 +80,11 @@ Reports and audit endpoints are intentionally not used by the mobile application
 ## Build
 
 GitHub Actions runs the Android debug build using JDK 17, Gradle 8.9 and Android SDK 35. The generated APK is published as a workflow artifact.
+
+## Phone-first authentication (2.1.0)
+- Phone number is the primary account identifier and sign-in credential; password sign-in uses `phone` + `password`.
+- Registration requires a phone number and activates the account only after the SMS registration OTP is confirmed.
+- Email is optional during registration and remains available as a separate account contact/security field.
+- Password recovery uses SMS OTP sent to the registered phone.
+- Changing the account phone requires an authenticated SMS challenge and confirmation.
+- Email verification is not used as the registration activation gate; business applications require a verified phone number.
