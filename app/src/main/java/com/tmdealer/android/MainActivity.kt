@@ -93,7 +93,7 @@ private val translations = mapOf(
     "Last name" to listOf("Last name", "Фамилия", "Familiýasy"),
     "Username" to listOf("Username", "Имя пользователя", "Ulanyjy ady"),
     "Email address" to listOf("Email address", "Email", "Email salgysy"),
-    "Phone number" to listOf("Phone number", "Телефон (необязательно)", "Telefon belgisi"),
+    "Phone number" to listOf("Phone number", "Номер телефона", "Telefon belgisi"),
     "Password (minimum 12 characters)" to listOf("Password (minimum 12 characters)", "Пароль (не менее 12 символов)", "Açar söz (iň az 12 harp)"),
     "Confirm password" to listOf("Confirm password", "Повторите пароль", "Açar sözi tassyklaň"),
     "Verify your email" to listOf("Verify your email", "Подтвердите email", "Email-iňizi tassyklaň"),
@@ -174,6 +174,20 @@ private fun JsonObject.accountUser(): AccountUser {
 
 private fun JsonObject.str(name: String): String? =
     get(name)?.takeUnless { it.isJsonNull }?.let { runCatching { it.asString }.getOrNull() }
+
+private fun normalizePhoneNumber(raw: String): String {
+    val compact = raw.trim().replace(Regex("[\\s()\\-]"), "")
+    val international = when {
+        compact.startsWith("00") -> "+" + compact.drop(2)
+        compact.startsWith("+") -> compact
+        compact.matches(Regex("[1-9][0-9]{7,14}")) -> "+" + compact
+        else -> compact
+    }
+    require(international.matches(Regex("\\+[1-9][0-9]{7,14}"))) {
+        "Введите номер телефона в международном формате, например +99363046040."
+    }
+    return international
+}
 
 // Android access is limited to User and approved Retail Seller accounts.
 // Pending applications do not change access. Approved Dealer/Manufacturer roles are web-only.
@@ -418,14 +432,15 @@ private fun TMDealerApp(
                         language = language,
                         onBack = ::goBack,
                         onRegister = { navigate("register") },
-                        onSubmit = { email, password, setError, setBusy ->
-                            if (email.isBlank() || password.isBlank()) {
-                                setError("Введите Email и пароль.")
+                        onSubmit = { phone, password, setError, setBusy ->
+                            if (phone.isBlank() || password.isBlank()) {
+                                setError("Введите номер телефона и пароль.")
                             } else {
                                 setBusy(true)
                                 scope.launch {
                                     try {
-                                        val response = api.login(LoginRequest(email.trim(), password))
+                                        val normalizedPhone = normalizePhoneNumber(phone)
+                                        val response = api.login(LoginRequest(normalizedPhone, password))
                                         val tokens = response.body()
                                         if (!response.isSuccessful || tokens?.access.isNullOrBlank() || tokens?.refresh.isNullOrBlank()) {
                                             throw IllegalStateException(response.failureMessage("Ошибка авторизации"))
@@ -471,6 +486,7 @@ private fun TMDealerApp(
                                     if (!android.util.Patterns.EMAIL_ADDRESS.matcher(email.trim()).matches()) {
                                         throw IllegalArgumentException("Введите корректный Email.")
                                     }
+                                    val normalizedPhone = normalizePhoneNumber(phone)
                                     if (password.length < 12) throw IllegalArgumentException("Пароль должен содержать не менее 12 символов.")
                                     if (password != confirm) throw IllegalArgumentException("Пароли не совпадают.")
 
@@ -479,7 +495,7 @@ private fun TMDealerApp(
                                         password = password,
                                         first_name = firstName.trim(),
                                         last_name = lastName.trim(),
-                                        phone = phone.trim()
+                                        phone = normalizedPhone
                                     )
                                     val response = api.register(request)
                                     if (!response.isSuccessful) {
@@ -885,7 +901,7 @@ private fun LoginPage(
     onRegister: () -> Unit,
     onSubmit: (String, String, (String) -> Unit, (Boolean) -> Unit) -> Unit
 ) {
-    var email by remember { mutableStateOf("") }
+    var phone by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -896,12 +912,12 @@ private fun LoginPage(
         onBack = onBack
     ) {
         OutlinedTextField(
-            value = email,
-            onValueChange = { email = it; error = null },
-            label = { Text("Email") },
+            value = phone,
+            onValueChange = { phone = it; error = null },
+            label = { Text(tr(language, "Phone number")) },
             modifier = Modifier.fillMaxWidth(),
             singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
             shape = RoundedCornerShape(14.dp)
         )
         PasswordInputField(password, { password = it; error = null }, tr(language, "Password"))
@@ -909,8 +925,8 @@ private fun LoginPage(
         error?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 13.sp) }
         Button(
             onClick = {
-                if (email.isBlank() || password.isBlank()) error = "Введите Email и пароль."
-                else onSubmit(email, password, { error = it }, { busy = it })
+                if (phone.isBlank() || password.isBlank()) error = "Введите номер телефона и пароль."
+                else onSubmit(phone, password, { error = it }, { busy = it })
             },
             enabled = !busy,
             modifier = Modifier.fillMaxWidth().height(52.dp),
@@ -1055,7 +1071,7 @@ private fun UserDashboard(
                 Icon(Icons.Default.Person, null, tint = Blue, modifier = Modifier.size(34.dp))
                 Spacer(Modifier.width(14.dp))
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(user?.email ?: "", color = Navy, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                    Text(user?.phone?.takeIf { it.isNotBlank() } ?: user?.email.orEmpty(), color = Navy, fontWeight = FontWeight.Bold, fontSize = 14.sp)
                     Text(tr(language, "Customer account"), color = Muted, fontSize = 12.sp)
                 }
             }
