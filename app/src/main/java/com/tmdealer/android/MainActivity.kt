@@ -1,9 +1,12 @@
 package com.tmdealer.android
 
 import android.content.Context
+import android.content.ContextWrapper
+import android.app.Activity
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.widget.Toast
 import android.graphics.Color as AndroidColor
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -59,6 +62,7 @@ import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.tmdealer.android.data.*
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
@@ -163,12 +167,19 @@ private val translations = mapOf(
     "Registered group sale" to listOf("Group sale registered", "Продажа упаковки зарегистрирована", "Toparyň satuwy bellige alyndy"),
     "Group purchase confirmed" to listOf("Group purchase confirmed", "Покупка упаковки подтверждена", "Toparyň satyn alşy tassyklandy"),
     "Sale quantity" to listOf("Sale quantity", "Количество товара", "Haryt mukdary"),
-    "Units in group" to listOf("Units in group", "Единиц в упаковке", "Topardaky birlikler")
+    "Units in group" to listOf("Units in group", "Единиц в упаковке", "Topardaky birlikler"),
+    "Press back again to exit" to listOf("Press back again to exit", "Нажмите «Назад» ещё раз, чтобы выйти", "Çykmak üçin yza düwmesine ýene bir gezek basyň")
 )
 
 private fun tr(language: String, key: String): String {
     val index = when (language) { "en" -> 0; "tk" -> 2; else -> 1 }
     return translations[key]?.get(index) ?: key
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
 }
 
 data class AccountUser(
@@ -342,17 +353,20 @@ private fun TMDealerApp(
     var buyerName by remember { mutableStateOf("") }
     var buyerPhone by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
+    var exitPending by remember { mutableStateOf(false) }
 
     fun navigate(target: String) {
+        exitPending = false
         backStack.add(page)
         page = target
         globalError = null
     }
     fun goBack() {
+        exitPending = false
         if (backStack.isNotEmpty()) {
             page = backStack.removeAt(backStack.lastIndex)
             globalError = null
-        } else if (user != null && page in listOf("dashboard", "seller")) {
+        } else if (user != null && page in listOf("dashboard", "business", "seller")) {
             // The authenticated dashboard is not the app root. Back/edge-swipe
             // must return to the landing page instead of finishing the Activity.
             page = "home"
@@ -390,6 +404,10 @@ private fun TMDealerApp(
     }
     fun clearSession() {
         ApiClient.clearTokens()
+        context.getSharedPreferences("tmdealer_preferences", Context.MODE_PRIVATE).edit()
+            .remove("last_dashboard_user_id")
+            .remove("last_dashboard_role")
+            .apply()
         user = null
         profiles = emptyList()
         activeProfile = null
@@ -397,11 +415,36 @@ private fun TMDealerApp(
         page = "home"
         backStack.clear()
     }
-    BackHandler(
-        enabled = backStack.isNotEmpty() ||
-            (user != null && page in listOf("dashboard", "seller")) ||
-            (user == null && page != "home")
-    ) { goBack() }
+    fun rememberDashboardRole(account: AccountUser) {
+        context.getSharedPreferences("tmdealer_preferences", Context.MODE_PRIVATE).edit()
+            .putString("last_dashboard_user_id", account.id)
+            .putString("last_dashboard_role", account.role.lowercase())
+            .apply()
+    }
+    fun restoreDashboardRole(account: AccountUser): AccountUser {
+        val preferences = context.getSharedPreferences("tmdealer_preferences", Context.MODE_PRIVATE)
+        val savedRole = preferences.getString("last_dashboard_role", null)
+        val savedUserId = preferences.getString("last_dashboard_user_id", null)
+        return if (savedUserId == account.id && savedRole in setOf("buyer", "retail_seller", "dealer", "manufacturer")) {
+            account.copy(role = savedRole!!)
+        } else account
+    }
+    BackHandler(enabled = true) {
+        if (page == "home" && backStack.isEmpty()) {
+            if (exitPending) {
+                context.findActivity()?.finish()
+            } else {
+                exitPending = true
+                Toast.makeText(context, tr(language, "Press back again to exit"), Toast.LENGTH_SHORT).show()
+                scope.launch {
+                    delay(2000)
+                    exitPending = false
+                }
+            }
+        } else {
+            goBack()
+        }
+    }
 
     LaunchedEffect(Unit) {
         if (!ApiClient.accessToken.isNullOrBlank()) {
@@ -415,13 +458,14 @@ private fun TMDealerApp(
                     }
                     throw IllegalStateException(response.failureMessage("Не удалось восстановить сессию"))
                 }
-                val restored = body.accountUser()
+                val restored = restoreDashboardRole(body.accountUser())
                 if (!isMobileAccountRole(restored.role)) {
                     clearSession()
                     page = "role_denied"
                     return@LaunchedEffect
                 }
                 user = restored
+                rememberDashboardRole(restored)
                 loadProfiles()
                 page = when (restored.role.lowercase()) {
                     "retail_seller" -> "seller"
@@ -476,7 +520,13 @@ private fun TMDealerApp(
                         authenticated = user != null,
                         onLanguageChange = ::setLanguage,
                         onSignIn = { navigate("login") },
-                        onProfile = { navigate("dashboard") },
+                        onProfile = {
+                            navigate(when (user?.role?.lowercase()) {
+                                "retail_seller" -> "seller"
+                                "dealer", "manufacturer" -> "business"
+                                else -> "dashboard"
+                            })
+                        },
                         onPublicVerify = { navigate("public_scan") }
                     )
                     "public_scan" -> PublicScanPage(
@@ -518,6 +568,7 @@ private fun TMDealerApp(
                                         }
 
                                         user = account
+                                        rememberDashboardRole(account)
                                         loadProfiles()
                                         backStack.clear()
                                         page = when (account.role.lowercase()) {
@@ -604,6 +655,7 @@ private fun TMDealerApp(
                                         clearSession(); page = "role_denied"; return@launch
                                     }
                                     user = account
+                                    rememberDashboardRole(account)
                                     loadProfiles()
                                     pendingPhone = ""
                                     backStack.clear()
@@ -2013,7 +2065,7 @@ private fun RetailSellerDashboard(
                     selected = selectedTab == 2,
                     onClick = { selectedTab = 2; onSales() },
                     icon = { Icon(Icons.Default.History, contentDescription = null) },
-                    label = { Text("История") }
+                    label = { Text("Продажи") }
                 )
                 NavigationBarItem(
                     selected = selectedTab == 3,
@@ -2066,7 +2118,7 @@ private fun RetailSellerDashboard(
             Text("Рабочие операции", color = Navy, fontSize = 18.sp, fontWeight = FontWeight.Bold)
             DashboardAction(Icons.Default.QrCodeScanner, "Зарегистрировать продажу",
                 "Сканируйте QR товара, находящегося на вашем остатке", onScan)
-            DashboardAction(Icons.Default.History, "История продаж",
+            DashboardAction(Icons.Default.History, "Продажи",
                 "Все продажи: завершённые и ожидающие подтверждения", onSales)
             DashboardAction(Icons.Default.Inventory2, "Приёмка и склад",
                 "Примите поступивший товар, верните непроданный поставщику и просмотрите историю движений", onStock)
