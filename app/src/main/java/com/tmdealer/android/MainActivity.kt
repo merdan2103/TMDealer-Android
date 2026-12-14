@@ -1743,6 +1743,8 @@ private fun SellerStockPage(
     var selectedProduct by remember { mutableStateOf("") }
     var quantity by remember { mutableStateOf("1") }
     var groupPayload by remember { mutableStateOf("") }
+    var showQrScanner by remember { mutableStateOf(false) }
+    var productsError by remember { mutableStateOf<String?>(null) }
     var loading by remember { mutableStateOf(true) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -1762,17 +1764,30 @@ private fun SellerStockPage(
         error = null
         try {
             val t = api.stockTransfers()
-            val p = api.products()
-            val g = api.stockGroups()
-            if (!t.isSuccessful || t.body() == null) throw IllegalStateException(t.failureMessage("Не удалось загрузить передачи"))
-            if (!p.isSuccessful || p.body() == null) throw IllegalStateException(p.failureMessage("Не удалось загрузить товары"))
+            if (!t.isSuccessful || t.body() == null) throw IllegalStateException(t.failureMessage("Не удалось загрузить движения товара"))
             transfers = t.body()!!.mapNotNull { runCatching { it.asJsonObject }.getOrNull() }
-            products = p.body()!!.mapNotNull { runCatching { it.asJsonObject }.getOrNull() }
-            groups = if (g.isSuccessful) g.body()?.mapNotNull { runCatching { it.asJsonObject }.getOrNull() } ?: emptyList() else emptyList()
-            if (selectedProduct.isBlank()) selectedProduct = products.firstOrNull()?.str("id").orEmpty()
         } catch (e: Exception) {
-            error = e.message ?: "Не удалось загрузить склад"
-        } finally { loading = false }
+            error = e.message ?: "Не удалось загрузить движения товара"
+        }
+        try {
+            val p = api.products()
+            if (!p.isSuccessful || p.body() == null) throw IllegalStateException(p.failureMessage("Не удалось загрузить товары для возврата"))
+            products = p.body()!!.mapNotNull { runCatching { it.asJsonObject }.getOrNull() }
+            productsError = null
+            if (selectedProduct.isBlank() || products.none { it.str("id") == selectedProduct }) {
+                selectedProduct = products.firstOrNull()?.str("id").orEmpty()
+            }
+        } catch (e: Exception) {
+            products = emptyList()
+            productsError = e.message ?: "Не удалось загрузить товары для возврата"
+        }
+        try {
+            val g = api.stockGroups()
+            groups = if (g.isSuccessful) g.body()?.mapNotNull { runCatching { it.asJsonObject }.getOrNull() } ?: emptyList() else emptyList()
+        } catch (_: Exception) {
+            groups = emptyList()
+        }
+        loading = false
     }
     LaunchedEffect(userId) { reload() }
 
@@ -1883,7 +1898,18 @@ private fun SellerStockPage(
                         color = Muted, fontSize = 13.sp
                     )
                     Text(tr3("Scan the package QR or enter its full payload", "Сканируйте QR упаковки или вставьте полный код", "Gaplama QR koduny skanirläň ýa-da doly kody giriziň"), color = Navy, fontWeight = FontWeight.SemiBold)
-                    QrCameraScanner(Modifier.fillMaxWidth(), onCodeDetected = { groupPayload = it })
+                    OutlinedButton(
+                        onClick = { showQrScanner = !showQrScanner },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(if (showQrScanner) tr3("Close scanner", "Закрыть сканер", "Skaneri ýap") else tr3("Open QR scanner", "Открыть сканер QR", "QR skaneri aç"))
+                    }
+                    if (showQrScanner) {
+                        QrCameraScanner(Modifier.fillMaxWidth(), onCodeDetected = {
+                            groupPayload = it
+                            showQrScanner = false
+                        })
+                    }
                     OutlinedTextField(
                         value = groupPayload,
                         onValueChange = { groupPayload = it },
@@ -1915,6 +1941,10 @@ private fun SellerStockPage(
 
                     Divider()
                     Text(tr3("Return individual units", "Возврат отдельных единиц", "Aýratyn birlikleri gaýtarmak"), color = Navy, fontWeight = FontWeight.SemiBold)
+                    productsError?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp) }
+                    if (products.isEmpty() && productsError == null) {
+                        Text(tr3("No individual products are currently available for return.", "Нет отдельных товаров, доступных для возврата.", "Gaýtarmak üçin aýratyn haryt ýok."), color = Muted, fontSize = 12.sp)
+                    }
                     var productMenu by remember { mutableStateOf(false) }
                     ExposedDropdownMenuBox(expanded = productMenu, onExpandedChange = { productMenu = !productMenu }) {
                         val productName = products.firstOrNull { it.str("id") == selectedProduct }?.str("name").orEmpty()
@@ -1957,7 +1987,7 @@ private fun SellerStockPage(
                                 finally { busy = false }
                             }
                         },
-                        enabled = !busy && selectedProduct.isNotBlank() && (quantity.toIntOrNull() ?: 0) in 1..5000,
+                        enabled = !busy && products.isNotEmpty() && selectedProduct.isNotBlank() && (quantity.toIntOrNull() ?: 0) in 1..5000,
                         modifier = Modifier.fillMaxWidth()
                     ) { Text(tr3("Return individual codes", "Вернуть отдельные коды", "Aýratyn kodlary gaýtar")) }
 
