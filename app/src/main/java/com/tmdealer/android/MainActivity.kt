@@ -1519,6 +1519,21 @@ private fun BusinessApplicationPage(
     val ru = language == "ru"
     val tk = language == "tk"
     fun tr3(en: String, ruText: String, tkText: String) = when { ru -> ruText; tk -> tkText; else -> en }
+    fun selectTab(index: Int) {
+        if (index != selected) {
+            tabHistory.add(selected)
+            selected = index
+        }
+        showProductForm = false
+        showGroupForm = false
+        showTransferForm = false
+    }
+    BackHandler(enabled = selected > 0) {
+        selected = if (tabHistory.isNotEmpty()) tabHistory.removeAt(tabHistory.lastIndex) else 0
+        showProductForm = false
+        showGroupForm = false
+        showTransferForm = false
+    }
     fun statusLabel(status: String) = when (status) {
         "pending" -> tr3("Pending", "На рассмотрении", "Garaşylýar")
         "approved" -> tr3("Approved", "Одобрена", "Tassyklandy")
@@ -1751,6 +1766,21 @@ private fun SellerStockPage(
     val ru = language == "ru"
     val tk = language == "tk"
     fun tr3(en: String, ruText: String, tkText: String) = when { ru -> ruText; tk -> tkText; else -> en }
+    fun selectTab(index: Int) {
+        if (index != selected) {
+            tabHistory.add(selected)
+            selected = index
+        }
+        showProductForm = false
+        showGroupForm = false
+        showTransferForm = false
+    }
+    BackHandler(enabled = selected > 0) {
+        selected = if (tabHistory.isNotEmpty()) tabHistory.removeAt(tabHistory.lastIndex) else 0
+        showProductForm = false
+        showGroupForm = false
+        showTransferForm = false
+    }
     fun statusLabel(status: String) = when (status) {
         "pending" -> tr3("Pending", "Ожидает подтверждения", "Tassyklama garaşýar")
         "confirmed" -> tr3("Confirmed", "Принята", "Kabul edildi")
@@ -2903,6 +2933,7 @@ private fun BusinessDashboard(
     val tabs = if (isManufacturer) listOf("Обзор", "Мои товары", "Заявки QR", "Передачи", "Профиль")
         else listOf("Обзор", "Мои товары", "Склад", "Передачи", "Профиль")
     var selected by remember(user?.id) { mutableStateOf(0) }
+    val tabHistory = remember(user?.id) { mutableStateListOf<Int>() }
     var products by remember { mutableStateOf<List<JsonObject>>(emptyList()) }
     var applications by remember { mutableStateOf<List<JsonObject>>(emptyList()) }
     var groups by remember { mutableStateOf<List<JsonObject>>(emptyList()) }
@@ -2942,6 +2973,21 @@ private fun BusinessDashboard(
     val ru = language == "ru"
     val tk = language == "tk"
     fun tr3(en: String, ruText: String, tkText: String) = when { ru -> ruText; tk -> tkText; else -> en }
+    fun selectTab(index: Int) {
+        if (index != selected) {
+            tabHistory.add(selected)
+            selected = index
+        }
+        showProductForm = false
+        showGroupForm = false
+        showTransferForm = false
+    }
+    BackHandler(enabled = selected > 0) {
+        selected = if (tabHistory.isNotEmpty()) tabHistory.removeAt(tabHistory.lastIndex) else 0
+        showProductForm = false
+        showGroupForm = false
+        showTransferForm = false
+    }
     fun statusLabel(status: String) = when (status) {
         "pending" -> tr3("Pending review", "На рассмотрении", "Seredilýar")
         "approved" -> tr3("Approved", "Одобрено", "Tassyklandy")
@@ -3032,7 +3078,7 @@ private fun BusinessDashboard(
                 tabs.forEachIndexed { index, label ->
                     NavigationBarItem(
                         selected = selected == index,
-                        onClick = { selected = index; showProductForm = false; showGroupForm = false; showTransferForm = false },
+                        onClick = { selectTab(index) },
                         icon = {
                             Icon(when (index) {
                                 0 -> Icons.Default.Home
@@ -3070,10 +3116,10 @@ private fun BusinessDashboard(
                 0 -> {
                     Text(if (isManufacturer) "Рабочее пространство производителя" else "Рабочее пространство дилера",
                         color = Navy, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
-                    DashboardAction(Icons.Default.Inventory2, "Мои товары", "Каталог и доступные товары") { selected = 1 }
-                    if (isManufacturer) DashboardAction(Icons.Default.QrCode, "Заявки QR", "Заявки на регистрацию товаров и получение QR") { selected = 2 }
-                    else DashboardAction(Icons.Default.Warehouse, "Склад", "Остатки и создание упаковок") { selected = 2 }
-                    DashboardAction(Icons.Default.LocalShipping, "Передачи", "Отправленные и входящие передачи товара") { selected = 3 }
+                    DashboardAction(Icons.Default.Inventory2, "Мои товары", "Каталог и доступные товары") { selectTab(1) }
+                    if (isManufacturer) DashboardAction(Icons.Default.QrCode, "Заявки QR", "Заявки на регистрацию товаров и получение QR") { selectTab(2) }
+                    else DashboardAction(Icons.Default.Warehouse, "Склад", "Остатки и создание упаковок") { selectTab(2) }
+                    DashboardAction(Icons.Default.LocalShipping, "Передачи", "Отправленные и входящие передачи товара") { selectTab(3) }
                     Text("Остатки, QR-коды и движения учитываются сервером TMDealer.", color = Muted, fontSize = 12.sp)
                 }
                 1 -> {
@@ -3228,7 +3274,7 @@ private fun BusinessDashboard(
                                     quantity = "1"
                                     bulkPackageTransfer = true
                                     showTransferForm = true
-                                    selected = 3
+                                    selectTab(3)
                                 }) { Text("Передать упаковку") }
                             }
                         }
@@ -3354,7 +3400,7 @@ private fun BusinessDashboard(
                                     quantity = "1"
                                     bulkPackageTransfer = true
                                     showTransferForm = true
-                                    selected = 3
+                                    selectTab(3)
                                 }) { Text("Передать упаковку") }
                             }
                         }
