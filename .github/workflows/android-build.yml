@@ -2,7 +2,7 @@ name: Android Debug Build
 
 on:
   push:
-    branches: [main]
+    branches: [django-api-migration, feature/tmdealer-web-parity-2da27ba]
   pull_request:
     branches: [main]
   workflow_dispatch:
