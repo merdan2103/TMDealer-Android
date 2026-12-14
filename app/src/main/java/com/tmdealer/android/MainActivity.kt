@@ -1519,21 +1519,6 @@ private fun BusinessApplicationPage(
     val ru = language == "ru"
     val tk = language == "tk"
     fun tr3(en: String, ruText: String, tkText: String) = when { ru -> ruText; tk -> tkText; else -> en }
-    fun selectTab(index: Int) {
-        if (index != selected) {
-            tabHistory.add(selected)
-            selected = index
-        }
-        showProductForm = false
-        showGroupForm = false
-        showTransferForm = false
-    }
-    BackHandler(enabled = selected > 0) {
-        selected = if (tabHistory.isNotEmpty()) tabHistory.removeAt(tabHistory.lastIndex) else 0
-        showProductForm = false
-        showGroupForm = false
-        showTransferForm = false
-    }
     fun statusLabel(status: String) = when (status) {
         "pending" -> tr3("Pending", "На рассмотрении", "Garaşylýar")
         "approved" -> tr3("Approved", "Одобрена", "Tassyklandy")
@@ -1766,21 +1751,6 @@ private fun SellerStockPage(
     val ru = language == "ru"
     val tk = language == "tk"
     fun tr3(en: String, ruText: String, tkText: String) = when { ru -> ruText; tk -> tkText; else -> en }
-    fun selectTab(index: Int) {
-        if (index != selected) {
-            tabHistory.add(selected)
-            selected = index
-        }
-        showProductForm = false
-        showGroupForm = false
-        showTransferForm = false
-    }
-    BackHandler(enabled = selected > 0) {
-        selected = if (tabHistory.isNotEmpty()) tabHistory.removeAt(tabHistory.lastIndex) else 0
-        showProductForm = false
-        showGroupForm = false
-        showTransferForm = false
-    }
     fun statusLabel(status: String) = when (status) {
         "pending" -> tr3("Pending", "Ожидает подтверждения", "Tassyklama garaşýar")
         "confirmed" -> tr3("Confirmed", "Принята", "Kabul edildi")
