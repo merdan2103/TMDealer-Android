@@ -10,9 +10,10 @@ android {
         applicationId = "com.tmdealer.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "2.1.0"
+        versionCode = 3
+        versionName = "2.1.1"
         buildConfigField("String", "API_BASE_URL", "\"https://tmdealer.fsp.pe/\"")
+        buildConfigField("String", "BACKEND_REVISION", "\"1d1993c\"")
     }
     buildFeatures { compose = true; buildConfig = true }
     compileOptions {
