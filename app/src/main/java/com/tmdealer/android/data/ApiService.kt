@@ -53,6 +53,7 @@ data class AccountNameUpdateRequest(val first_name: String, val last_name: Strin
 
 data class SaleCreateRequest(
     val token: String,
+    val quantity: Int = 1,
     val sale_type: String,
     val consent_given: Boolean = false,
     val buyer_name: String? = null,
@@ -114,6 +115,12 @@ interface ApiService {
     @POST("api/v1/catalog/sales/")
     suspend fun registerSale(@Body request: SaleCreateRequest): Response<JsonObject>
 
+    @POST("api/v1/catalog/stock/groups/{token}/sales/")
+    suspend fun registerGroupSale(@Path("token") token: String, @Body request: JsonObject): Response<JsonObject>
+
+    @POST("api/v1/catalog/stock/groups/{token}/claim/")
+    suspend fun confirmGroupPurchase(@Path("token") token: String, @Body request: JsonObject): Response<JsonObject>
+
     @POST("api/v1/catalog/scan/{token}/claim/")
     suspend fun confirmPurchase(@Path("token") token: String): Response<JsonObject>
 
@@ -148,6 +155,7 @@ interface ApiService {
         @Part("description") description: RequestBody,
         @Part("gtin") gtin: RequestBody,
         @Part("quantity") quantity: RequestBody,
+        @Part("package_quantity") packageQuantity: RequestBody,
         @Part image: MultipartBody.Part?
     ): Response<JsonObject>
 
@@ -172,6 +180,9 @@ interface ApiService {
     @POST("api/v1/catalog/stock/transfers/")
     suspend fun createStockTransfer(@Body request: JsonObject): Response<JsonObject>
 
+    @POST("api/v1/catalog/stock/groups/transfer/")
+    suspend fun createStockGroupTransfer(@Body request: JsonObject): Response<JsonObject>
+
     @GET("api/v1/catalog/stock/recipients/")
     suspend fun stockRecipients(): Response<JsonArray>
 
@@ -187,3 +198,4 @@ interface ApiService {
     @POST("api/v1/catalog/stock/groups/{token}/transfer/")
     suspend fun transferStockGroup(@Path("token") token: String, @Body request: JsonObject): Response<JsonObject>
 }
+

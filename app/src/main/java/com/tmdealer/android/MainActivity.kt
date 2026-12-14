@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -47,6 +48,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -151,7 +153,17 @@ private val translations = mapOf(
     "Buyer name (optional)" to listOf("Buyer name (optional)", "Имя покупателя (необязательно)", "Alyjynyň ady (hökmany däl)"),
     "Buyer phone (optional)" to listOf("Buyer phone (optional)", "Телефон покупателя (необязательно)", "Alyjynyň telefony (hökmany däl)"),
     "I bought this product" to listOf("I bought this product", "Я купил этот товар", "Men bu önümi satyn aldym"),
-    "Purchase confirmed" to listOf("Purchase confirmed", "Покупка подтверждена", "Satyn alyş tassyklandy")
+    "Purchase confirmed" to listOf("Purchase confirmed", "Покупка подтверждена", "Satyn alyş tassyklandy"),
+    "Group package found" to listOf("Group package found", "Групповая упаковка обнаружена", "Topar gaplamasy tapyldy"),
+    "Group token" to listOf("Group token", "Токен группы", "Topar tokeni"),
+    "Sell group" to listOf("Sell group", "Продать упаковку", "Topary sat"),
+    "Confirm group purchase" to listOf("Confirm group purchase", "Подтвердить покупку упаковки", "Toparyň satyn alşyny tassykla"),
+    "Number of packages" to listOf("Number of packages", "Количество упаковок", "Gaplamalaryň sany"),
+    "Units per package" to listOf("Units per package", "Штук в одной упаковке", "Bir gaplamadaky birlikler"),
+    "Registered group sale" to listOf("Group sale registered", "Продажа упаковки зарегистрирована", "Toparyň satuwy bellige alyndy"),
+    "Group purchase confirmed" to listOf("Group purchase confirmed", "Покупка упаковки подтверждена", "Toparyň satyn alşy tassyklandy"),
+    "Sale quantity" to listOf("Sale quantity", "Количество товара", "Haryt mukdary"),
+    "Units in group" to listOf("Units in group", "Единиц в упаковке", "Topardaky birlikler")
 )
 
 private fun tr(language: String, key: String): String {
@@ -238,6 +250,20 @@ private fun normalizeQrPayload(raw: String): String {
     return segments[1].trim()
 }
 
+private data class ParsedQr(val token: String, val payload: String = "")
+
+private fun parseBusinessQr(raw: String): ParsedQr {
+    val value = raw.trim()
+    val parts = value.split('|')
+    if (parts.size >= 3 && parts.first() == "TMG1" && parts.all { it.isNotBlank() }) {
+        return ParsedQr(parts[1], value)
+    }
+    if (parts.size == 2 && parts.first() == "TMP1" && parts[1].isNotBlank()) {
+        return ParsedQr(value, value)
+    }
+    return ParsedQr(normalizeQrPayload(value))
+}
+
 private fun isMobileAccountRole(role: String): Boolean =
     role.trim().lowercase() in setOf("buyer", "retail_seller", "dealer", "manufacturer")
 
@@ -310,6 +336,8 @@ private fun TMDealerApp(
     var globalError by remember { mutableStateOf<String?>(null) }
     var product by remember { mutableStateOf<JsonObject?>(null) }
     var scanCode by remember { mutableStateOf("") }
+    var groupQrPayload by remember { mutableStateOf("") }
+    var groupInfo by remember { mutableStateOf<JsonObject?>(null) }
     var buyerConsent by remember { mutableStateOf(false) }
     var buyerName by remember { mutableStateOf("") }
     var buyerPhone by remember { mutableStateOf("") }
@@ -637,7 +665,7 @@ private fun TMDealerApp(
                         profiles = profiles,
                         language = language,
                         onLanguage = ::setLanguage,
-                        onScan = { scanCode = ""; product = null; navigate("scan") },
+                        onScan = { scanCode = ""; product = null; groupQrPayload = ""; groupInfo = null; navigate("scan") },
                         onPurchases = { navigate("purchases") },
                         onBusinessApplication = { navigate("business_application") },
                         onSettings = { navigate("account") },
@@ -676,7 +704,7 @@ private fun TMDealerApp(
                         api = api,
                         language = language,
                         onLanguage = ::setLanguage,
-                        onScan = { scanCode = ""; product = null; navigate("seller_scan") },
+                        onScan = { scanCode = ""; product = null; groupQrPayload = ""; groupInfo = null; navigate("seller_scan") },
                         onSales = { navigate("sales") },
                         onStock = { navigate("seller_stock") },
                         onSettings = { navigate("account") },
@@ -699,10 +727,68 @@ private fun TMDealerApp(
                         onFound = { found, token ->
                             product = found
                             scanCode = token
+                            groupQrPayload = ""
+                            groupInfo = null
                             globalError = null
                             page = "product"
                         },
+                        onGroupFound = { token, payload, info ->
+                            product = null
+                            scanCode = token
+                            groupQrPayload = payload
+                            groupInfo = info
+                            globalError = null
+                            page = "group"
+                        },
                         onError = { globalError = it }
+                    )
+                    "group" -> StockGroupPage(
+                        language = language,
+                        token = scanCode,
+                        payload = groupQrPayload,
+                        info = groupInfo,
+                        sellerMode = activeProfile?.profileType == "retail_seller",
+                        loading = busy,
+                        message = globalError,
+                        onBack = ::goBack,
+                        onSell = { saleType, buyerNameValue, buyerPhoneValue, consent ->
+                            scope.launch {
+                                busy = true
+                                try {
+                                    val request = JsonObject().apply {
+                                        addProperty("sale_type", saleType)
+                                        addProperty("buyer_name", if (saleType == "personal_data") buyerNameValue.trim() else "")
+                                        addProperty("buyer_phone", if (saleType == "personal_data") buyerPhoneValue.trim() else "")
+                                        addProperty("consent_given", saleType == "personal_data" && consent)
+                                        addProperty("qr_payload", groupQrPayload)
+                                    }
+                                    val response = api.registerGroupSale(scanCode, request)
+                                    val body = response.body()
+                                    if (!response.isSuccessful || body == null) throw IllegalStateException(response.failureMessage("Не удалось зарегистрировать продажу упаковки"))
+                                    globalError = tr(language, "Registered group sale")
+                                    groupInfo = JsonObject().apply {
+                                        addProperty("status", body.str("status") ?: "completed")
+                                        addProperty("items_count", body.get("items_count")?.toString()?.trim('"') ?: "")
+                                    }
+                                } catch (e: Exception) {
+                                    globalError = e.message ?: "Ошибка продажи упаковки"
+                                } finally { busy = false }
+                            }
+                        },
+                        onConfirmPurchase = {
+                            scope.launch {
+                                busy = true
+                                try {
+                                    val response = api.confirmGroupPurchase(scanCode, JsonObject().apply { addProperty("qr_payload", groupQrPayload) })
+                                    val body = response.body()
+                                    if (!response.isSuccessful || body == null) throw IllegalStateException(response.failureMessage("Не удалось подтвердить покупку упаковки"))
+                                    globalError = tr(language, "Group purchase confirmed")
+                                    groupInfo = JsonObject().apply { addProperty("status", "completed") }
+                                } catch (e: Exception) {
+                                    globalError = e.message ?: "Ошибка подтверждения покупки упаковки"
+                                } finally { busy = false }
+                            }
+                        }
                     )
                     "product" -> ProductPage(
                         language = language,
@@ -712,12 +798,13 @@ private fun TMDealerApp(
                         message = globalError,
                         sellerMode = activeProfile?.profileType == "retail_seller",
                         onBack = ::goBack,
-                        onSell = { saleType, buyerNameValue, buyerPhoneValue, consent ->
+                        onSell = { count, saleType, buyerNameValue, buyerPhoneValue, consent ->
                             scope.launch {
                                 busy = true
                                 try {
                                     val request = SaleCreateRequest(
                                         token = scanCode,
+                                        quantity = count,
                                         sale_type = saleType,
                                         consent_given = consent,
                                         buyer_name = if (saleType == "personal_data") buyerNameValue.trim() else null,
@@ -843,19 +930,13 @@ private fun PublicScanPage(
         })
         OutlinedTextField(
             value = code,
-            onValueChange = { code = it },
+            onValueChange = { code = it; authentic = null; productName = null; error = null },
             modifier = Modifier.fillMaxWidth(),
             label = { Text("QR-код или ссылка") },
-            singleLine = true
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { submitCode(code) })
         )
-        Button(
-            onClick = { submitCode(code) },
-            enabled = !busy && code.isNotBlank(),
-            modifier = Modifier.fillMaxWidth().height(52.dp)
-        ) {
-            if (busy) CircularProgressIndicator(Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
-            else Text("Проверить подлинность")
-        }
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         when (authentic) {
             true -> Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
@@ -2038,6 +2119,7 @@ private fun ScanPage(
     sellerMode: Boolean,
     onBack: () -> Unit,
     onFound: (JsonObject, String) -> Unit,
+    onGroupFound: (String, String, JsonObject?) -> Unit,
     onError: (String) -> Unit
 ) {
     var code by remember { mutableStateOf(startCode) }
@@ -2048,6 +2130,13 @@ private fun ScanPage(
 
     fun submitCode(raw: String) {
         if (busy) return
+        val parsedQr = parseBusinessQr(raw)
+        if (parsedQr.payload.startsWith("TMG1|")) {
+            code = raw
+            scanError = null
+            onGroupFound(parsedQr.token, parsedQr.payload, null)
+            return
+        }
         val normalized = runCatching { normalizeQrPayload(raw) }.getOrElse {
             onError(it.message ?: "Некорректный QR-код")
             return
@@ -2064,6 +2153,13 @@ private fun ScanPage(
                 val body = response.body()
                 if (!response.isSuccessful || body?.get("authentic")?.asBoolean != true) {
                     throw IllegalStateException(response.failureMessage("Товар не найден или QR-код недействителен"))
+                }
+                val packageGroup = body.get("package_group")?.takeIf { it.isJsonObject }?.asJsonObject
+                val packageToken = packageGroup?.str("token")
+                val packagePayload = packageGroup?.str("qr_payload")
+                if (!packageToken.isNullOrBlank()) {
+                    onGroupFound(packageToken, packagePayload ?: "", packageGroup)
+                    return@launch
                 }
                 if (body.getAsJsonObject("product") == null) {
                     throw IllegalStateException("Сервер не вернул подробные сведения о товаре")
@@ -2101,7 +2197,9 @@ private fun ScanPage(
             },
             modifier = Modifier.fillMaxWidth(),
             label = { Text(tr(language, "QR code")) },
-            singleLine = true
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { submitCode(code) })
         )
         scanError?.let {
             Text(
@@ -2109,14 +2207,6 @@ private fun ScanPage(
                 color = MaterialTheme.colorScheme.error,
                 fontSize = 14.sp
             )
-        }
-        Button(
-            onClick = { submitCode(code) },
-            modifier = Modifier.fillMaxWidth().height(52.dp),
-            enabled = !busy && code.isNotBlank()
-        ) {
-            if (busy) CircularProgressIndicator(Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
-            else Text(if (sellerMode) tr(language, "Register Sale") else tr(language, "Verify a product"))
         }
         if (busy) CircularProgressIndicator(Modifier.align(Alignment.CenterHorizontally))
     }
@@ -2131,13 +2221,14 @@ private fun ProductPage(
     message: String?,
     sellerMode: Boolean,
     onBack: () -> Unit,
-    onSell: (String, String, String, Boolean) -> Unit,
+    onSell: (Int, String, String, String, Boolean) -> Unit,
     onPurchase: () -> Unit
 ) {
     var saleType by remember { mutableStateOf("anonymous") }
     var buyerConsent by remember { mutableStateOf(false) }
     var buyerName by remember { mutableStateOf("") }
     var buyerPhone by remember { mutableStateOf("") }
+    var saleQuantity by remember(qrToken) { mutableStateOf("1") }
 
     // Django returns sale=null when a valid QR code has no registered sale yet.
     // Avoid casting Gson JsonNull to JsonObject.
@@ -2177,6 +2268,7 @@ private fun ProductPage(
         ProductInfoField(tr(language, "Model"), details?.str("model"))
         ProductInfoField(tr(language, "Description"), details?.str("description"))
         ProductInfoField(tr(language, "QR code"), qrToken)
+        if (sale?.str("status") == "completed") SoldStamp(language)
 
         if (sellerMode) {
             if (sale != null) {
@@ -2189,6 +2281,14 @@ private fun ProductPage(
                 )
             } else {
                 Text(tr(language, "Register a sale"), color = Navy, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                OutlinedTextField(
+                    value = saleQuantity,
+                    onValueChange = { saleQuantity = it.filter(Char::isDigit).take(4) },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text(tr(language, "Sale quantity")) },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
+                )
                 Text("Выберите тип регистрации продажи:", color = Muted, fontSize = 13.sp)
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -2227,10 +2327,12 @@ private fun ProductPage(
                     }
                 }
 
-                val personalDataReady = saleType != "personal_data" ||
+                val count = saleQuantity.toIntOrNull() ?: 0
+                val personalDataReady = count in 1..5000 && (saleType != "personal_data" ||
                     (buyerConsent && buyerName.isNotBlank() && buyerPhone.isNotBlank())
+                )
                 Button(
-                    onClick = { onSell(saleType, buyerName, buyerPhone, buyerConsent) },
+                    onClick = { onSell(count, saleType, buyerName, buyerPhone, buyerConsent) },
                     enabled = !loading && personalDataReady,
                     modifier = Modifier.fillMaxWidth().height(52.dp)
                 ) {
@@ -2265,6 +2367,88 @@ private fun ProductPage(
             color = Muted,
             fontSize = 12.sp
         )
+    }
+}
+
+@Composable
+private fun SoldStamp(language: String) {
+    val image = when (language) {
+        "en" -> R.drawable.sold_stamp_en
+        "tk" -> R.drawable.sold_stamp_tk
+        else -> R.drawable.sold_stamp_ru
+    }
+    Image(
+        painter = painterResource(image),
+        contentDescription = tr(language, "SOLD"),
+        modifier = Modifier.fillMaxWidth().height(82.dp),
+        contentScale = ContentScale.Fit
+    )
+}
+
+@Composable
+private fun StockGroupPage(
+    language: String,
+    token: String,
+    payload: String,
+    info: JsonObject?,
+    sellerMode: Boolean,
+    loading: Boolean,
+    message: String?,
+    onBack: () -> Unit,
+    onSell: (String, String, String, Boolean) -> Unit,
+    onConfirmPurchase: () -> Unit
+) {
+    var saleType by remember(token) { mutableStateOf("anonymous") }
+    var buyerConsent by remember(token) { mutableStateOf(false) }
+    var buyerName by remember(token) { mutableStateOf("") }
+    var buyerPhone by remember(token) { mutableStateOf("") }
+    val groupStatus = info?.str("status")
+    val completed = groupStatus == "completed"
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(13.dp)
+    ) {
+        IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = "Back") }
+        Text(tr(language, "Group package found"), color = Navy, fontSize = 23.sp, fontWeight = FontWeight.Bold)
+        info?.str("product_name")?.let { Text(it, color = Navy, fontWeight = FontWeight.SemiBold) }
+        info?.let { group ->
+            val units = group.get("items_count")?.toString()?.trim('"')
+                ?: group.get("total_count")?.toString()?.trim('"')
+            if (!units.isNullOrBlank()) Text("${tr(language, "Units in group")}: $units", color = Muted)
+        }
+        Text("${tr(language, "Group token")}: $token", color = Muted, fontSize = 12.sp)
+        message?.let { Text(it, color = if (completed) Teal else MaterialTheme.colorScheme.error) }
+        if (completed) SoldStamp(language)
+        else if (groupStatus == "pending") {
+            Text("Продажа упаковки ожидает подтверждения покупателем.", color = Muted)
+        } else if (sellerMode) {
+            Text("Выберите тип регистрации продажи:", color = Muted)
+            listOf("anonymous" to "Анонимная продажа", "registered_buyer" to "Покупатель подтвердит покупку", "personal_data" to "Сохранить данные с согласия покупателя").forEach { (value, label) ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    RadioButton(selected = saleType == value, onClick = { saleType = value })
+                    Text(label, color = Navy, fontSize = 13.sp)
+                }
+            }
+            if (saleType == "personal_data") {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = buyerConsent, onCheckedChange = { buyerConsent = it })
+                    Text(tr(language, "Buyer agrees to share contact details"), color = Navy, fontSize = 13.sp)
+                }
+                if (buyerConsent) {
+                    OutlinedTextField(buyerName, { buyerName = it }, modifier = Modifier.fillMaxWidth(), label = { Text(tr(language, "Buyer name (optional)")) }, singleLine = true)
+                    OutlinedTextField(buyerPhone, { buyerPhone = it }, modifier = Modifier.fillMaxWidth(), label = { Text(tr(language, "Buyer phone (optional)")) }, singleLine = true)
+                }
+            }
+            val ready = saleType != "personal_data" || (buyerConsent && buyerName.isNotBlank() && buyerPhone.isNotBlank())
+            Button(onClick = { onSell(saleType, buyerName, buyerPhone, buyerConsent) }, enabled = !loading && ready, modifier = Modifier.fillMaxWidth().height(52.dp)) {
+                if (loading) CircularProgressIndicator(Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp) else Text(tr(language, "Sell group"))
+            }
+        } else {
+            Text("Продавец зарегистрировал продажу упаковки. Подтвердите получение покупки.", color = Muted)
+            Button(onClick = onConfirmPurchase, enabled = !loading, modifier = Modifier.fillMaxWidth().height(52.dp)) {
+                if (loading) CircularProgressIndicator(Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp) else Text(tr(language, "Confirm group purchase"))
+            }
+        }
     }
 }
 
@@ -2680,6 +2864,7 @@ private fun BusinessDashboard(
     var showProductForm by remember { mutableStateOf(false) }
     var showGroupForm by remember { mutableStateOf(false) }
     var showTransferForm by remember { mutableStateOf(false) }
+    var bulkPackageTransfer by remember { mutableStateOf(false) }
     var showRevisionForm by remember { mutableStateOf<String?>(null) }
     var productImageUri by remember { mutableStateOf<Uri?>(null) }
     val context = LocalContext.current
@@ -2693,6 +2878,7 @@ private fun BusinessDashboard(
     var description by remember { mutableStateOf("") }
     var gtin by remember { mutableStateOf("") }
     var quantity by remember { mutableStateOf("1") }
+    var packageQuantity by remember { mutableStateOf("0") }
     var selectedProductId by remember { mutableStateOf("") }
     var groupToken by remember { mutableStateOf("") }
     var groupQrPayload by remember { mutableStateOf("") }
@@ -2861,17 +3047,23 @@ private fun BusinessDashboard(
                                     AsyncImage(model = uri, contentDescription = "Фото товара", modifier = Modifier.fillMaxWidth().height(150.dp), contentScale = ContentScale.Fit)
                                 }
                                 OutlinedTextField(quantity, { quantity = it.filter(Char::isDigit).take(4) }, label = { Text("Количество QR-кодов (1–5000) *") }, modifier = Modifier.fillMaxWidth(), singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                                OutlinedTextField(packageQuantity, { packageQuantity = it.filter(Char::isDigit).take(4) }, label = { Text("Количество упаковок (0 — без упаковки)") }, modifier = Modifier.fillMaxWidth(), singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                                val requestedUnits = quantity.toIntOrNull() ?: 0
+                                val requestedPackages = packageQuantity.toIntOrNull() ?: 0
+                                if (requestedPackages > 0) Text("В каждой упаковке будет ${if (requestedPackages <= requestedUnits && requestedUnits % requestedPackages == 0) requestedUnits / requestedPackages else "—"} шт. QR-кодов", color = Muted, fontSize = 12.sp)
                                 Button(
                                     onClick = {
                                         val count = quantity.toIntOrNull() ?: 0
-                                        if (productName.isBlank() || count !in 1..5000) {
-                                            error = "Укажите название товара и количество от 1 до 5000."
+                                        val packageCount = packageQuantity.toIntOrNull() ?: -1
+                                        if (productName.isBlank() || count !in 1..5000 || packageCount !in 0..count || (packageCount > 0 && count % packageCount != 0)) {
+                                            error = "Укажите количество кодов 1–5000 и число упаковок, которое делит это количество без остатка."
                                         } else runAction {
                                             val payload = JsonObject().apply {
                                                 addProperty("name", productName.trim()); addProperty("brand", brand.trim())
                                                 addProperty("model", model.trim()); addProperty("category", category.trim())
                                                 addProperty("description", description.trim()); addProperty("gtin", gtin.trim())
                                                 addProperty("quantity", count)
+                                                addProperty("package_quantity", packageCount)
                                             }
                                             val response = if (productImageUri != null) {
                                                 api.createProductApplicationWithImage(
@@ -2882,13 +3074,14 @@ private fun BusinessDashboard(
                                                     description = description.trim().toRequestBody("text/plain".toMediaTypeOrNull()),
                                                     gtin = gtin.trim().toRequestBody("text/plain".toMediaTypeOrNull()),
                                                     quantity = count.toString().toRequestBody("text/plain".toMediaTypeOrNull()),
+                                                    packageQuantity = packageCount.toString().toRequestBody("text/plain".toMediaTypeOrNull()),
                                                     image = createProductImagePart(context, productImageUri!!)
                                                 )
                                             } else {
                                                 api.createProductApplication(payload)
                                             }
                                             if (!response.isSuccessful || response.body() == null) throw IllegalStateException(response.failureMessage("Не удалось отправить заявку"))
-                                            productName = ""; brand = ""; model = ""; category = ""; description = ""; gtin = ""; quantity = "1"; productImageUri = null
+                                            productName = ""; brand = ""; model = ""; category = ""; description = ""; gtin = ""; quantity = "1"; packageQuantity = "0"; productImageUri = null
                                             showProductForm = false
                                             notice = "Заявка отправлена администратору на проверку."
                                             reload(1)
@@ -2923,10 +3116,11 @@ private fun BusinessDashboard(
                             Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text(item.str("name").orEmpty(), color = Navy, fontWeight = FontWeight.Bold)
                                 Text("Количество: ${item.get("quantity")?.toString()?.trim('"') ?: "—"}", color = Muted)
+                                Text("Количество упаковок: ${item.get("package_quantity")?.toString()?.trim('"') ?: "0"}", color = Muted, fontSize = 12.sp)
                                 Text("Статус: ${statusLabel(item.str("status").orEmpty())}", color = Blue, fontWeight = FontWeight.Medium)
                                 item.str("review_comment")?.takeIf { it.isNotBlank() }?.let { Text("Комментарий: $it", color = Orange, fontSize = 12.sp) }
                                 if (item.str("status") == "revision_required") {
-                                    OutlinedButton(onClick = { showRevisionForm = id; quantity = item.get("quantity")?.asInt?.toString() ?: "1" }) {
+                                    OutlinedButton(onClick = { showRevisionForm = id; quantity = item.get("quantity")?.asInt?.toString() ?: "1"; packageQuantity = item.get("package_quantity")?.asInt?.toString() ?: "0" }) {
                                         Text("Исправить заявку")
                                     }
                                 }
@@ -2976,8 +3170,11 @@ private fun BusinessDashboard(
                                 Text("Всего: ${item.get("total_count")?.toString() ?: "—"} • Доступно: ${item.get("available_count")?.toString() ?: "—"}", color = Muted)
                                 Text("QR: ${item.str("token").orEmpty()}", color = Blue, fontSize = 11.sp)
                                 TextButton(onClick = {
-                                    groupToken = item.str("token").orEmpty()
-                                    groupQrPayload = item.str("qr_payload").orEmpty()
+                                    groupToken = ""
+                                    groupQrPayload = ""
+                                    selectedProductId = item.str("product_id").orEmpty()
+                                    quantity = "1"
+                                    bulkPackageTransfer = true
                                     showTransferForm = true
                                     selected = 3
                                 }) { Text("Передать упаковку") }
@@ -2992,13 +3189,15 @@ private fun BusinessDashboard(
                             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text("Исправление заявки", color = Navy, fontWeight = FontWeight.Bold)
                                 OutlinedTextField(quantity, { quantity = it.filter(Char::isDigit).take(4) }, label = { Text("Количество QR-кодов") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                                OutlinedTextField(packageQuantity, { packageQuantity = it.filter(Char::isDigit).take(4) }, label = { Text("Количество упаковок (0 — без упаковки)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     OutlinedButton(onClick = { showRevisionForm = null }) { Text("Отмена") }
                                     Button(onClick = {
                                         val count = quantity.toIntOrNull() ?: 0
-                                        if (count !in 1..5000) error = "Количество должно быть от 1 до 5000."
+                                        val packageCount = packageQuantity.toIntOrNull() ?: -1
+                                        if (count !in 1..5000 || packageCount !in 0..count || (packageCount > 0 && count % packageCount != 0)) error = "Проверьте количество кодов и упаковок. Количество кодов должно делиться на число упаковок."
                                         else runAction {
-                                            val payload = JsonObject().apply { addProperty("quantity", count) }
+                                            val payload = JsonObject().apply { addProperty("quantity", count); addProperty("package_quantity", packageCount) }
                                             val response = api.updateProductApplication(id, payload)
                                             if (!response.isSuccessful) throw IllegalStateException(response.failureMessage("Не удалось обновить заявку"))
                                             showRevisionForm = null
@@ -3018,10 +3217,11 @@ private fun BusinessDashboard(
                             Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                                 Text(item.str("name").orEmpty(), color = Navy, fontWeight = FontWeight.Bold)
                                 Text("Количество QR: ${item.get("quantity")?.toString()?.trim('"') ?: "—"}", color = Muted)
+                                Text("Количество упаковок: ${item.get("package_quantity")?.toString()?.trim('"') ?: "0"}", color = Muted, fontSize = 12.sp)
                                 Text("Статус: ${statusLabel(item.str("status").orEmpty())}", color = Blue)
                                 item.str("review_comment")?.takeIf { it.isNotBlank() }?.let { Text("Комментарий: $it", color = Orange, fontSize = 12.sp) }
                                 if (item.str("status") == "revision_required") {
-                                    OutlinedButton(onClick = { showRevisionForm = item.str("id"); quantity = item.get("quantity")?.asInt?.toString() ?: "1" }) {
+                                    OutlinedButton(onClick = { showRevisionForm = item.str("id"); quantity = item.get("quantity")?.asInt?.toString() ?: "1"; packageQuantity = item.get("package_quantity")?.asInt?.toString() ?: "0" }) {
                                         Text("Исправить заявку")
                                     }
                                 }
@@ -3033,13 +3233,15 @@ private fun BusinessDashboard(
                             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text("Исправление заявки", color = Navy, fontWeight = FontWeight.Bold)
                                 OutlinedTextField(quantity, { quantity = it.filter(Char::isDigit).take(4) }, label = { Text("Количество QR-кодов") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                                OutlinedTextField(packageQuantity, { packageQuantity = it.filter(Char::isDigit).take(4) }, label = { Text("Количество упаковок (0 — без упаковки)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     OutlinedButton(onClick = { showRevisionForm = null }) { Text("Отмена") }
                                     Button(onClick = {
                                         val count = quantity.toIntOrNull() ?: 0
-                                        if (count !in 1..5000) error = "Количество должно быть от 1 до 5000."
+                                        val packageCount = packageQuantity.toIntOrNull() ?: -1
+                                        if (count !in 1..5000 || packageCount !in 0..count || (packageCount > 0 && count % packageCount != 0)) error = "Проверьте количество кодов и упаковок. Количество кодов должно делиться на число упаковок."
                                         else runAction {
-                                            val response = api.updateProductApplication(id, JsonObject().apply { addProperty("quantity", count) })
+                                            val response = api.updateProductApplication(id, JsonObject().apply { addProperty("quantity", count); addProperty("package_quantity", packageCount) })
                                             if (!response.isSuccessful) throw IllegalStateException(response.failureMessage("Не удалось обновить заявку"))
                                             showRevisionForm = null
                                             notice = "Исправленная заявка отправлена повторно."
@@ -3094,8 +3296,11 @@ private fun BusinessDashboard(
                                 Text("Статус: ${item.str("status").orEmpty()}", color = Muted)
                                 Text("QR: ${item.str("token").orEmpty()}", color = Blue, fontSize = 11.sp)
                                 TextButton(onClick = {
-                                    groupToken = item.str("token").orEmpty()
-                                    groupQrPayload = item.str("qr_payload").orEmpty()
+                                    groupToken = ""
+                                    groupQrPayload = ""
+                                    selectedProductId = item.str("product_id").orEmpty()
+                                    quantity = "1"
+                                    bulkPackageTransfer = true
                                     showTransferForm = true
                                     selected = 3
                                 }) { Text("Передать упаковку") }
@@ -3139,7 +3344,7 @@ private fun BusinessDashboard(
                                             products.forEach { p -> DropdownMenuItem(text = { Text(p.str("name").orEmpty()) }, onClick = { selectedProductId = p.str("id").orEmpty(); productMenu = false }) }
                                         }
                                     }
-                                    OutlinedTextField(quantity, { quantity = it.filter(Char::isDigit).take(4) }, label = { Text("Количество отдельных QR-кодов") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                                    OutlinedTextField(quantity, { quantity = it.filter(Char::isDigit).take(4) }, label = { Text(if (bulkPackageTransfer) "Количество упаковок" else "Количество отдельных QR-кодов") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
                                 } else {
                                     Text("Будет передана упаковка: $groupToken", color = Blue, fontSize = 12.sp)
                                     TextButton(onClick = { groupToken = "" }) { Text("Вместо упаковки выбрать отдельные QR") }
@@ -3147,7 +3352,15 @@ private fun BusinessDashboard(
                                 Button(onClick = {
                                     if (recipientId.isBlank()) error = "Выберите получателя."
                                     else runAction {
-                                        val response = if (groupToken.isNotBlank()) {
+                                        val response = if (bulkPackageTransfer) {
+                                            val count = quantity.toIntOrNull() ?: 0
+                                            if (selectedProductId.isBlank() || count !in 1..5000) throw IllegalArgumentException("Выберите товар и количество упаковок от 1 до 5000.")
+                                            api.createStockGroupTransfer(JsonObject().apply {
+                                                addProperty("recipient_id", recipientId)
+                                                addProperty("product_id", selectedProductId)
+                                                addProperty("package_count", count)
+                                            })
+                                        } else if (groupToken.isNotBlank()) {
                                             api.transferStockGroup(groupToken, JsonObject().apply {
                                                 addProperty("recipient_id", recipientId)
                                                 addProperty("qr_payload", groupQrPayload)
@@ -3161,6 +3374,7 @@ private fun BusinessDashboard(
                                         }
                                         if (!response.isSuccessful) throw IllegalStateException(response.failureMessage("Не удалось создать передачу"))
                                         groupToken = ""
+                                        bulkPackageTransfer = false
                                         showTransferForm = false
                                         notice = "Передача создана и ожидает подтверждения получателем."
                                         reload(3)
@@ -3324,3 +3538,4 @@ private fun BrandLogo() {
         modifier = Modifier.width(78.dp).height(92.dp)
     )
 }
+
